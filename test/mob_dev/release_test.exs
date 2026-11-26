@@ -408,6 +408,9 @@ defmodule MobDev.ReleaseTest do
       assert {"MOB_PROJECT_NIF_SOURCES", "/app/c_src/fastmath.c"} in env
       assert {"MOB_IOS_DEVICE_OTP_ROOT", "/otp"} in env
       assert {"MOB_IOS_INFO_PLIST", "/app/release_Info.plist"} in env
+      assert {"MOB_BUILD_PATH", Mix.Project.build_path()} in env
+      assert {"MIX_ENV", to_string(Mix.env())} in env
+      assert {"MIX_TARGET", to_string(Mix.target())} in env
       assert File.read!(bootstrap) =~ ~s|@_cdecl("mob_register_plugins")|
     end
 

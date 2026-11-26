@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+### Fixed
+
+- **`MIX_ENV=prod mix mob.release` ships what it compiled.** The release
+  compiles into the current Mix env's build path (`_build/prod`), but several
+  steps read `_build/dev`. On Android the exqlite staging matched nothing and
+  the release went out without SQLite, and `nx_eigen`, `fine` and `pythonx`
+  weren't staged; on iOS `release_device.sh` copied whatever `_build/dev` held,
+  and `mob_app_config.beam` was written there. These release steps read
+  `Mix.Project.build_path()` now (`$MOB_BUILD_PATH` in the iOS script, which
+  also gets `MIX_ENV`/`MIX_TARGET` so its `mix compile` builds the same env and
+  fails when there is nothing to copy). The Android release fails, naming the
+  file, when the app ships exqlite but it isn't compiled in that env. Dev-only
+  paths still read `_build/dev`; `mix mob.deploy` runs in `dev`.
+  (`decisions/2026-12-01-release-reads-current-build-path.md`)
+
 ## [0.7.34] - 2026-12-01
 
 ### Fixed
