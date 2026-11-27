@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Fixed
+
+- **iOS builds ship the app's localized resources and privacy manifest.**
+  Neither the release (`release_device.sh`) nor the simulator and device dev
+  builds copied `ios/<lang>.lproj` or `ios/PrivacyInfo.xcprivacy` into the
+  `.app`. Translated usage descriptions (`fr.lproj/InfoPlist.strings`) never
+  reached the device, and App Store Connect asked for required-reason APIs
+  (ITMS-91053) that the manifest already declared. Both are now copied to the
+  bundle's root after `Info.plist` and before signing. Either may be absent.
+
 ## [0.7.34] - 2026-12-01
 
 ### Fixed
