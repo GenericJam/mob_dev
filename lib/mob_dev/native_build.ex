@@ -3109,13 +3109,21 @@ defmodule MobDev.NativeBuild do
   # for the target, listed right after its own lib<mod>.a. On the iOS targets
   # each archive then passes MobDev.Plugin.IosLinkCheck (MOB-471): linked
   # without -dead_strip, it may leave undefined only what the BEAM, mob core
-  # (`opts[:mob_dir]`) or the iOS SDK define.
+  # (`opts[:mob_dir]`), the activated plugins' inline iOS NIFs (another
+  # plugin's C interface, e.g. mob_audio_io's mai_register) or the iOS SDK
+  # define.
   @spec build_plugin_static_archives(atom(), :ios | :android, Path.t(), keyword()) ::
           {:ok, [Path.t()]} | {:error, String.t()}
   def build_plugin_static_archives(target_id, platform, otp_dir, opts \\ []) do
-    case MobDev.Plugin.Merge.static_archives(MobDev.Plugin.activated(), platform) do
-      [] -> {:ok, []}
-      specs -> do_build_plugin_static_archives(specs, target_id, otp_dir, opts)
+    plugins = MobDev.Plugin.activated()
+
+    case MobDev.Plugin.Merge.static_archives(plugins, platform) do
+      [] ->
+        {:ok, []}
+
+      specs ->
+        opts = Keyword.put(opts, :plugin_sources, MobDev.Plugin.Merge.nif_sources(plugins, :ios))
+        do_build_plugin_static_archives(specs, target_id, otp_dir, opts)
     end
   end
 
@@ -3171,7 +3179,8 @@ defmodule MobDev.NativeBuild do
        when target_id in [:ios_sim, :ios_device] do
     case MobDev.Plugin.IosLinkCheck.check(spec, target_id, archive, prebuilt_libs,
            otp_dir: otp_dir,
-           mob_dir: opts[:mob_dir]
+           mob_dir: opts[:mob_dir],
+           plugin_sources: opts[:plugin_sources]
          ) do
       :ok -> :ok
       {:error, msg} -> {:error, {:link_check, msg}}

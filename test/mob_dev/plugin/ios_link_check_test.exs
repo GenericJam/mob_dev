@@ -87,6 +87,52 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
       assert {:error, msg} = IosLinkCheck.check(spec, :ios_sim, archive, [], otp_dir: otp)
       assert msg =~ "_mob_register_permission_handler"
     end
+
+    test "another activated plugin's inline iOS NIF defines what this one calls; not activated, it doesn't",
+         %{tmp_dir: tmp, otp: otp, mob: mob, spec: spec} do
+      # mob_audio_io's shape: the NIF's .m includes a shared C core that
+      # defines the C interface other plugins' NIFs call.
+      provider = Path.join(tmp, "provider")
+      File.mkdir_p!(Path.join(provider, "priv/native/ios"))
+      File.mkdir_p!(Path.join(provider, "priv/native/common"))
+
+      File.write!(Path.join(provider, "priv/native/ios/provider_nif.m"), """
+      #include "../common/core.c"
+      #import <Foundation/Foundation.h>
+      """)
+
+      File.write!(Path.join(provider, "priv/native/common/core.c"), """
+      static int registered;
+      int provider_register(const char *name, void *ctx) { (void)name; (void)ctx; return ++registered; }
+      """)
+
+      provider_plugin =
+        {provider,
+         %{
+           name: :provider,
+           nifs: [
+             %{module: :provider_nif, native_dir: "priv/native/ios", lang: :objc, platform: :ios}
+           ]
+         }}
+
+      archive =
+        archive!(tmp, "uses_provider", """
+        extern int provider_register(const char *name, void *ctx);
+        int fixture_nif_nif_init(void) { return provider_register("fixture", 0); }
+        """)
+
+      check = fn activated ->
+        IosLinkCheck.check(spec, :ios_sim, archive, [],
+          otp_dir: otp,
+          mob_dir: mob,
+          plugin_sources: MobDev.Plugin.Merge.nif_sources(activated, :ios)
+        )
+      end
+
+      assert check.([provider_plugin]) == :ok
+      assert {:error, msg} = check.([])
+      assert msg =~ "_provider_register"
+    end
   end
 
   describe "defined_symbols/1" do
@@ -110,6 +156,30 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
                  "_mob_register_permission_handler",
                  "_OBJC_CLASS_$_MobNode",
                  "_OBJC_METACLASS_$_MobNode"
+               ])
+    end
+  end
+
+  describe "included_sources/1" do
+    @describetag :tmp_dir
+
+    test "follows quoted includes and imports transitively, once each, not system ones",
+         %{tmp_dir: tmp} do
+      File.mkdir_p!(Path.join(tmp, "ios"))
+      File.mkdir_p!(Path.join(tmp, "common"))
+      File.write!(Path.join(tmp, "ios/nif.m"), ~s(#include "../common/a.c"\n#import "b.c"\n))
+      File.write!(Path.join(tmp, "ios/b.c"), ~s(#include <stdio.h>\n#include "../common/a.c"\n))
+
+      File.write!(
+        Path.join(tmp, "common/a.c"),
+        ~s|  # include "missing.h"\nint a(void) { return 0; }\n|
+      )
+
+      assert IosLinkCheck.included_sources([Path.join(tmp, "ios/nif.m")]) ==
+               Enum.sort([
+                 Path.join(tmp, "ios/nif.m"),
+                 Path.join(tmp, "ios/b.c"),
+                 Path.join(tmp, "common/a.c")
                ])
     end
   end

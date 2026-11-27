@@ -23,6 +23,11 @@ defmodule MobDev.Plugin.IosLinkCheck do
     * mob core: the non-static C functions, globals and ObjC classes mob's
       iOS sources (`<mob_dir>/ios/*.{m,mm,c}`) define, e.g.
       `mob_register_permission_handler`,
+    * the other activated plugins' inline iOS NIFs (`lang: :c` / `:objc`):
+      what their primary sources, and every file those reach through a
+      quoted `#include` / `#import`, define the same way, e.g. the
+      `mai_register` of mob_audio_io's C interface that another plugin's NIF
+      registers a processor with,
     * the iOS SDK: every symbol a library or framework of the target's SDK
       exports (its `.tbd` stubs), since the app may link any of them,
       explicitly or through clang module autolinking.
@@ -41,8 +46,10 @@ defmodule MobDev.Plugin.IosLinkCheck do
   `spec` is the `MobDev.Plugin.Merge.static_archives/2` entry (`:plugin`,
   `:module`); `archive` its `lib<module>.a`; `prebuilt` the archives its
   prebuilt bundle contributes for the target. Options: `:otp_dir` (the
-  target's OTP runtime, **required**) and `:mob_dir` (mob's checkout; mob
-  core's symbols are allowed only when given).
+  target's OTP runtime, **required**), `:mob_dir` (mob's checkout; mob
+  core's symbols are allowed only when given) and `:plugin_sources` (the
+  primary sources of the activated plugins' inline iOS NIFs,
+  `MobDev.Plugin.Merge.nif_sources(plugins, :ios)`; default none).
 
   Returns `:ok`, or `{:error, message}`.
   """
@@ -57,7 +64,11 @@ defmodule MobDev.Plugin.IosLinkCheck do
       with {:ok, unresolved} <- probe(sdk, target_id, archive, prebuilt, dir),
            {:ok, beam} <- beam_symbols(sdk, otp_dir),
            {:ok, sdk_path} <- xcrun(["-sdk", sdk, "--show-sdk-path"]) do
-        host = MapSet.union(beam, mob_core_symbols(opts[:mob_dir]))
+        host =
+          beam
+          |> MapSet.union(mob_core_symbols(opts[:mob_dir]))
+          |> MapSet.union(plugin_symbols(opts[:plugin_sources] || []))
+
         candidates = Enum.reject(unresolved, &MapSet.member?(host, &1))
         # The path is the last line (xcrun warnings, if any, come first).
         sdk_path = sdk_path |> String.split("\n", trim: true) |> List.last()
@@ -139,6 +150,41 @@ defmodule MobDev.Plugin.IosLinkCheck do
     |> Path.wildcard()
     |> Enum.flat_map(&(&1 |> File.read!() |> defined_symbols()))
     |> MapSet.new()
+  end
+
+  defp plugin_symbols(sources) do
+    sources
+    |> included_sources()
+    |> Enum.flat_map(&(&1 |> File.read!() |> defined_symbols()))
+    |> MapSet.new()
+  end
+
+  @doc """
+  `sources` and every file they reach through quoted `#include "…"` or
+  `#import "…"` directives (resolved against the including file's
+  directory), transitively: what compiling `sources` compiles. Files that
+  don't exist are left out; system includes (`<…>`) are not followed.
+  """
+  @spec included_sources([Path.t()]) :: [Path.t()]
+  def included_sources(sources), do: sources |> walk_includes(MapSet.new()) |> Enum.sort()
+
+  defp walk_includes([], seen), do: seen
+
+  defp walk_includes([path | rest], seen) do
+    path = Path.expand(path)
+
+    if MapSet.member?(seen, path) or not File.regular?(path) do
+      walk_includes(rest, seen)
+    else
+      includes =
+        for [file] <-
+              Regex.scan(~r/^[ \t]*#[ \t]*(?:include|import)[ \t]+"([^"]+)"/m, File.read!(path),
+                capture: :all_but_first
+              ),
+            do: Path.expand(file, Path.dirname(path))
+
+      walk_includes(includes ++ rest, MapSet.put(seen, path))
+    end
   end
 
   @doc """
