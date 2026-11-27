@@ -164,6 +164,135 @@ defmodule MobDev.Plugin.CppArchiveTest do
     end
   end
 
+  describe "prelink_commands/5" do
+    test "iOS simulator: one ld -r exporting ObjC classes and the underscored init symbol" do
+      assert [argv] =
+               CppArchive.prelink_commands(:ios_sim, "x_nif_init", ["/o/a.o", "/o/b.o"], "/o/x.o")
+
+      assert argv ==
+               ["xcrun", "-sdk", "iphonesimulator", "ld", "-r", "-arch", "arm64"] ++
+                 ["-platform_version", "ios-simulator", "17.0", "17.0"] ++
+                 ["-exported_symbol", "_OBJC_CLASS_$_*"] ++
+                 ["-exported_symbol", "_OBJC_METACLASS_$_*"] ++
+                 ["-exported_symbol", "_x_nif_init", "-o", "/o/x.o", "/o/a.o", "/o/b.o"]
+    end
+
+    test "iOS device: the iphoneos SDK and the ios platform" do
+      assert [["xcrun", "-sdk", "iphoneos", "ld" | rest]] =
+               CppArchive.prelink_commands(:ios_device, "x_nif_init", ["/o/a.o"], "/o/x.o")
+
+      assert ["-platform_version", "ios", "17.0", "17.0"] ==
+               Enum.slice(rest, 3, 4)
+    end
+
+    test "Android: ld.lld -r, then llvm-objcopy keeps only the (unprefixed) symbol global" do
+      bin = "/ndk/toolchains/llvm/prebuilt/#{MobDev.NdkVersion.host()}/bin"
+
+      for target <- [:android_arm64, :android_arm32, :android_x86_64] do
+        assert CppArchive.prelink_commands(
+                 target,
+                 "x_nif_init",
+                 ["/o/a.o", "/o/b.o"],
+                 "/o/x.o",
+                 ndk_root: "/ndk"
+               ) == [
+                 ["#{bin}/ld.lld", "-r", "-o", "/o/x.o", "/o/a.o", "/o/b.o"],
+                 ["#{bin}/llvm-objcopy", "--keep-global-symbol=x_nif_init", "/o/x.o"]
+               ]
+      end
+    end
+  end
+
+  describe "check_isolated/3" do
+    test ":ok when the init symbol is the only global definition (Mach-O nm output)" do
+      nm = """
+      0000000000000008 T _x_nif_init
+      0000000000000000 t _helper
+      0000000000000028 s _shared_state
+      0000000000000000 t ltmp0
+                       U _enif_make_atom
+      """
+
+      assert CppArchive.check_isolated(nm, "_x_nif_init", "/o/x.o") == :ok
+    end
+
+    test ":ok on llvm-nm output with undefined and local symbols" do
+      nm = """
+      0000000000000000 t $x
+      0000000000000008 T x_nif_init
+      0000000000000000 t helper
+                       U enif_make_atom
+                       w __cxa_finalize
+      """
+
+      assert CppArchive.check_isolated(nm, "x_nif_init", "/o/x.o") == :ok
+    end
+
+    test "names a global definition the prelink left behind" do
+      nm = "0000000000000008 T x_nif_init\n0000000000000010 T extra_api\n"
+
+      assert {:error, {:precondition_failed, msg}} =
+               CppArchive.check_isolated(nm, "x_nif_init", "/o/x.o")
+
+      assert msg =~ "T extra_api"
+      assert msg =~ "/o/x.o"
+    end
+
+    test "a common symbol fails, global (Apple ld -r) or local (llvm-objcopy), naming the fix" do
+      apple = "0000000000000008 T _x_nif_init\n0000000000000004 C _shared_state\n"
+      # llvm-nm prints a local common (what --keep-global-symbol makes of one) as C too
+      elf = "0000000000000008 T x_nif_init\n0000000000000004 C shared_state\n"
+
+      for {nm, sym} <- [{apple, "_x_nif_init"}, {elf, "x_nif_init"}] do
+        assert {:error, {:precondition_failed, msg}} = CppArchive.check_isolated(nm, sym, "/o")
+        assert msg =~ "shared_state"
+        assert msg =~ "-fno-common"
+        assert msg =~ "rename the symbol per NIF"
+      end
+    end
+
+    test "ObjC class symbols may stay global; other ObjC data may not" do
+      nm = """
+      0000000000000168 S _OBJC_CLASS_$_SameName
+      0000000000000140 S _OBJC_METACLASS_$_SameName
+      0000000000000020 T _x_nif_init
+      0000000000000000 t -[SameName v]
+                       U _OBJC_CLASS_$_NSObject
+      """
+
+      assert CppArchive.check_isolated(nm, "_x_nif_init", "/o") == :ok
+
+      assert {:error, {:precondition_failed, msg}} =
+               CppArchive.check_isolated(
+                 nm <> "0000000000000180 S _OBJC_IVAR_$_SameName.x\n",
+                 "_x_nif_init",
+                 "/o"
+               )
+
+      assert msg =~ "S _OBJC_IVAR_$_SameName.x"
+    end
+
+    test "a symbol name with spaces is still classified (Mach-O indirect)" do
+      nm =
+        "0000000000000008 T _x_nif_init\n0000000000000010 I _alias (indirect for _x_nif_init)\n"
+
+      assert {:error, {:precondition_failed, msg}} =
+               CppArchive.check_isolated(nm, "_x_nif_init", "/o")
+
+      assert msg =~ "I _alias (indirect for _x_nif_init)"
+    end
+
+    test "an init the prelink made local (-fvisibility=hidden) fails, naming the fix" do
+      for nm <- ["0000000000000008 t _x_nif_init\n", "0000000000000008 t _helper\n"] do
+        assert {:error, {:precondition_failed, msg}} =
+                 CppArchive.check_isolated(nm, "_x_nif_init", "/o")
+
+        assert msg =~ "T _x_nif_init"
+        assert msg =~ ~s|visibility("default")|
+      end
+    end
+  end
+
   # ── build/3 option + spec validation ──────────────────────────────────
 
   describe "build/3 — required options/fields" do
@@ -186,6 +315,15 @@ defmodule MobDev.Plugin.CppArchiveTest do
                CppArchive.build(s, :ios_device, out_dir: "/o", erts_include: "/e")
 
       assert msg =~ ":nm_symbol"
+    end
+
+    test "a non-boolean :isolate_symbols is a precondition_failed, not a silent skip" do
+      s = Map.put(spec(), :isolate_symbols, "yes")
+
+      assert {:error, {:precondition_failed, msg}} =
+               CppArchive.build(s, :ios_device, out_dir: "/o", erts_include: "/e")
+
+      assert msg =~ ":isolate_symbols"
     end
   end
 
@@ -336,6 +474,248 @@ defmodule MobDev.Plugin.CppArchiveTest do
       {driver, argv} = compiles["/p/SceneView.mm"]
       assert driver == "clang++"
       assert "-std=gnu++17" in argv
+    end
+  end
+
+  describe "build/3 — isolate_symbols (mocked shell)" do
+    setup do
+      Mox.stub(MobDev.Release.ShellMock, :file?, fn _ -> true end)
+      Mox.stub(MobDev.Release.ShellMock, :mkdir_p, fn _ -> :ok end)
+      Mox.stub(MobDev.Release.ShellMock, :rm_f, fn _ -> :ok end)
+      :ok
+    end
+
+    defp stub_cmds(prelinked_nm) do
+      test_pid = self()
+
+      Mox.stub(MobDev.Release.ShellMock, :cmd, fn argv, _ ->
+        send(test_pid, {:cmd, argv})
+
+        cond do
+          "-c" in argv ->
+            {:ok, ""}
+
+          Enum.at(argv, 3) == "nm" and String.ends_with?(List.last(argv), ".a") ->
+            {:ok, "0 T _nx_eigen_nif_init\n"}
+
+          Enum.at(argv, 3) == "nm" ->
+            {:ok, prelinked_nm}
+
+          true ->
+            {:ok, ""}
+        end
+      end)
+    end
+
+    defp cmds_received(acc \\ []) do
+      receive do
+        {:cmd, argv} -> cmds_received([argv | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+
+    defp build_isolated do
+      CppArchive.build(spec(%{isolate_symbols: true}), :ios_sim,
+        out_dir: "/o",
+        erts_include: "/e",
+        deps_path: "/d"
+      )
+    end
+
+    test "prelinks the objects and archives only the prelinked object" do
+      stub_cmds("0000000000000008 T _nx_eigen_nif_init\n                 U _enif_make_atom\n")
+
+      assert {:ok, info} = build_isolated()
+      cmds = cmds_received()
+      prelinked = "/o/obj/aarch64-apple-iossimulator/nx_eigen_nif.prelinked.o"
+
+      assert [ld] = Enum.filter(cmds, &(Enum.at(&1, 3) == "ld"))
+
+      assert ld ==
+               hd(
+                 CppArchive.prelink_commands(
+                   :ios_sim,
+                   "nx_eigen_nif_init",
+                   info.objects,
+                   prelinked
+                 )
+               )
+
+      assert ["-o", ^prelinked | objs] = Enum.drop_while(ld, &(&1 != "-o"))
+      assert Enum.sort(objs) == Enum.sort(info.objects)
+
+      assert [ar] = Enum.filter(cmds, &("rcs" in &1))
+      assert Enum.drop(ar, 4) == ["rcs", "/o/libnx_eigen_nif.a", prelinked]
+      assert Enum.find_index(cmds, &(&1 == ld)) < Enum.find_index(cmds, &(&1 == ar))
+    end
+
+    test "a symbol left global after the prelink fails the build before archiving" do
+      stub_cmds(
+        "0000000000000008 T _nx_eigen_nif_init\n0000000000000004 C _STATE_RESOURCE_TYPE\n"
+      )
+
+      assert {:error, {:precondition_failed, msg}} = build_isolated()
+      assert msg =~ "C _STATE_RESOURCE_TYPE"
+      refute Enum.any?(cmds_received(), &("rcs" in &1))
+    end
+
+    test "without isolate_symbols the compiled objects are archived directly, no ld" do
+      stub_cmds("")
+
+      assert {:ok, info} =
+               CppArchive.build(spec(), :ios_sim,
+                 out_dir: "/o",
+                 erts_include: "/e",
+                 deps_path: "/d"
+               )
+
+      cmds = cmds_received()
+      refute Enum.any?(cmds, &(Enum.at(&1, 3) == "ld"))
+      assert [ar] = Enum.filter(cmds, &("rcs" in &1))
+      assert Enum.drop(ar, 6) == info.objects
+    end
+  end
+
+  describe "build/3 — isolate_symbols with the real Xcode toolchain" do
+    @describetag :macos_only
+    @describetag :tmp_dir
+
+    setup do
+      Application.put_env(:mob_dev, :release_shell, MobDev.Release.Shell.System)
+      :ok
+    end
+
+    # Two NIFs whose sources define the same globals: a function, an
+    # initialized variable, and (built with -fno-common) a tentative one. The
+    # init calls a function only the final link supplies, as enif_* is.
+    defp clashing_source(module, value) do
+      {"c",
+       """
+       int shared_state = #{value};
+       int tentative;
+       int helper(void) { return shared_state + tentative; }
+       extern int enif_external_ref(void);
+       int #{module}_nif_init(void) { return helper() + enif_external_ref(); }
+       """}
+    end
+
+    # Two Objective-C NIFs defining the same class.
+    defp objc_source(module, value) do
+      {"m",
+       """
+       #import <Foundation/Foundation.h>
+       @interface SameName : NSObject
+       - (int)v;
+       @end
+       @implementation SameName
+       - (int)v { return #{value}; }
+       @end
+       int #{module}_nif_init(void) { return [[SameName new] v]; }
+       """}
+    end
+
+    defp real_build(tmp, module, {ext, source}, extra) do
+      name = Atom.to_string(module)
+      src = Path.join([tmp, "src", name, "#{name}.#{ext}"])
+      File.mkdir_p!(Path.dirname(src))
+      File.write!(src, source)
+
+      spec =
+        Map.merge(
+          %{
+            module: module,
+            sources: [src],
+            includes: [],
+            cflags: ["-fno-common"],
+            nm_symbol: "#{name}_nif_init"
+          },
+          extra
+        )
+
+      CppArchive.build(spec, :ios_sim,
+        out_dir: Path.join(tmp, "out"),
+        erts_include: Path.join(tmp, "erts/include"),
+        deps_path: tmp
+      )
+    end
+
+    # The app link: both init symbols are roots; a stub stands in for the BEAM.
+    defp link_both(tmp, archives, flags \\ []) do
+      beam = Path.join(tmp, "beam_stub.c")
+      File.write!(beam, "int enif_external_ref(void) { return 0; }\n")
+
+      System.cmd(
+        "xcrun",
+        ["-sdk", "iphonesimulator", "clang", "-arch", "arm64", "-mios-simulator-version-min=17.0"] ++
+          ["-dynamiclib", "-Wl,-u,_iso_a_nif_init", "-Wl,-u,_iso_b_nif_init", beam] ++
+          flags ++ archives ++ ["-o", Path.join(tmp, "app.dylib")],
+        stderr_to_stdout: true
+      )
+    end
+
+    test "two archives defining the same globals link together, each exporting only its init",
+         %{tmp_dir: tmp} do
+      assert {:ok, a} =
+               real_build(tmp, :iso_a, clashing_source(:iso_a, 1), %{isolate_symbols: true})
+
+      assert {:ok, b} =
+               real_build(tmp, :iso_b, clashing_source(:iso_b, 2), %{isolate_symbols: true})
+
+      for {info, sym} <- [{a, "_iso_a_nif_init"}, {b, "_iso_b_nif_init"}] do
+        {nm, 0} = System.cmd("xcrun", ["nm", "-g", "-U", info.archive])
+
+        globals =
+          for line <- String.split(nm, "\n"), [_, _, name] <- [String.split(line)], do: name
+
+        assert globals == [sym]
+      end
+
+      assert {out, 0} = link_both(tmp, [a.archive, b.archive])
+      refute out =~ "duplicate symbol"
+
+      # Each NIF kept its own storage for the shared name.
+      {nm, 0} = System.cmd("xcrun", ["nm", Path.join(tmp, "app.dylib")])
+      assert nm |> String.split("\n") |> Enum.count(&String.ends_with?(&1, " _shared_state")) == 2
+    end
+
+    test "the same archives without isolation do not link (the clash is real)", %{tmp_dir: tmp} do
+      assert {:ok, a} = real_build(tmp, :iso_a, clashing_source(:iso_a, 1), %{})
+      assert {:ok, b} = real_build(tmp, :iso_b, clashing_source(:iso_b, 2), %{})
+
+      assert {out, status} = link_both(tmp, [a.archive, b.archive])
+      assert status != 0
+      assert out =~ "duplicate symbol"
+    end
+
+    test "a common symbol (-fcommon) fails the build, naming it", %{tmp_dir: tmp} do
+      assert {:error, {:precondition_failed, msg}} =
+               real_build(tmp, :iso_a, clashing_source(:iso_a, 1), %{
+                 isolate_symbols: true,
+                 cflags: ["-fcommon"]
+               })
+
+      assert msg =~ "C _tentative"
+      assert msg =~ "-fno-common"
+    end
+
+    test "a hidden-visibility init fails the build, naming the attribute", %{tmp_dir: tmp} do
+      assert {:error, {:precondition_failed, msg}} =
+               real_build(tmp, :iso_a, clashing_source(:iso_a, 1), %{
+                 isolate_symbols: true,
+                 cflags: ["-fno-common", "-fvisibility=hidden"]
+               })
+
+      assert msg =~ ~s|visibility("default")|
+    end
+
+    test "an ObjC class two isolated NIFs both define stays a link error", %{tmp_dir: tmp} do
+      assert {:ok, a} = real_build(tmp, :iso_a, objc_source(:iso_a, 1), %{isolate_symbols: true})
+      assert {:ok, b} = real_build(tmp, :iso_b, objc_source(:iso_b, 2), %{isolate_symbols: true})
+
+      assert {out, status} = link_both(tmp, [a.archive, b.archive], ["-framework", "Foundation"])
+      assert status != 0
+      assert out =~ "duplicate symbol '_OBJC_METACLASS_$_SameName'"
     end
   end
 

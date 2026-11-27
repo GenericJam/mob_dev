@@ -236,8 +236,9 @@ defmodule MobDev.Plugin.Merge do
   resolve against `Mix.Project.deps_path/0` (Eigen/Fine live in the plugin's
   *deps*, not its own tree, and this module stays Mix-free/pure), and so is a
   `{:prebuilt, subpath}` include, which `MobDev.Plugin.Prebuilt` resolves
-  against the entry's downloaded `:prebuilt` bundle. CXXFLAGS, `:nm_symbol`
-  and `:prebuilt` pass through; the entry is tagged with `:plugin`.
+  against the entry's downloaded `:prebuilt` bundle. CXXFLAGS, `:nm_symbol`,
+  `:prebuilt` and `:isolate_symbols` (default `false`) pass through; the entry
+  is tagged with `:plugin`.
   """
   @spec static_archives([plugin()], :ios | :android | :all) :: [map()]
   def static_archives(plugins, platform \\ :all) do
@@ -259,6 +260,7 @@ defmodule MobDev.Plugin.Merge do
         cflags_ios: List.wrap(nif[:cflags_ios]),
         nm_symbol: nif[:nm_symbol],
         prebuilt: nif[:prebuilt],
+        isolate_symbols: Map.get(nif, :isolate_symbols, false),
         platform: nif[:platform],
         plugin: manifest[:name]
       }
