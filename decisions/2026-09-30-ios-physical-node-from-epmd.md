@@ -56,6 +56,10 @@ a single `recv`, so it could see the header and nothing else.
    on the LAN running the same app. Matching the dist port does not fix that
    on its own: physical iOS launches set no `MOB_DIST_PORT`, so every phone's
    BEAM listens on mob_beam.m's default 9101 and two phones look identical.
+   *(Correction, 2026-11-28: since mob_dev 0.7.33 (MOB-371) an explicit
+   `--dist-port` reaches a physical iPhone as `DEVICECTL_CHILD_MOB_DIST_PORT`.
+   Without the flag the launch still sets none and the phone listens on
+   9101, so the reasoning here holds for the default.)*
    The port/name match is kept as a consistency check against a stale mDNS
    answer; the candidates come from mDNS.
 

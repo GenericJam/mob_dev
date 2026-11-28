@@ -39,7 +39,9 @@ there.** A device is someone's phone; nothing else on it is ours to touch.
 time. `kill_other_user_apps_physical/2` asks it what belongs to us, excludes
 the app about to be launched, and kills only what remains. The decision itself
 is a pure function, `IOS.mob_pids_to_kill/3`, so the thing that was previously
-untestable is now the tested part.
+untestable is now the tested part. *(Correction, 2026-11-28: renamed
+`IOS.mob_processes_to_kill/3` in 0.7.33 (MOB-371); it returns `{pid,
+app_name}` so a launch can name each app it stops.)*
 
 **Not knowing is a reason to do nothing.** An absent, empty or corrupt registry
 returns `[]`, and `[]` means kill nothing. The alternative — treating "I have

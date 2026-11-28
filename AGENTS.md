@@ -686,7 +686,9 @@ narrowing functions). Don't make them private:
   (`parse_dynamic_lookups/1`, `defined_symbols/1`, `tbd_name/1`,
   `sdk_exports/2`, `error_message/4`): every iOS `cpp_archive` plugin archive
   is linked without `-dead_strip` and may leave undefined only what the BEAM,
-  mob core or the iOS SDK define (MOB-471). Every iOS link dead-strips, the
+  mob core, the iOS SDK or another activated plugin's inline iOS NIF (compiled
+  for the check, `nm -gU` of the object; 0.7.33) define (MOB-471). Every iOS
+  link dead-strips, the
   release one included, so this check is what still catches a dangling
   reference in dead code (MOB-470). See
   `decisions/2026-10-13-ios-release-dead-strips-and-plugin-link-check.md`
