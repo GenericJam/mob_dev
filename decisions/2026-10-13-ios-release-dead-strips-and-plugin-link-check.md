@@ -47,6 +47,12 @@ runs on every path, before any link.
     found by a text scan because `mob_nif.m` imports a Swift header only the
     full build generates;
   - the iOS SDK: names exported by any `.tbd` stub of the target SDK.
+  - *(Correction, 2026-11-28, mob_dev 0.7.33: the list gained a fourth
+    input. When symbols remain after the three above, the activated
+    plugins' inline iOS NIFs (`lang: :c` / `:objc`) are compiled with the
+    app build's include paths and what their objects export is allowed, so
+    mob_webrtc's archive can call mob_audio_io's `mai_register`. See
+    `decisions/2026-11-27-cpp-archive-isolate-symbols.md`.)*
 
   Anything else fails the build, naming the plugin, the symbols and the
   archive members that reference them. On mob_whisper 0.1.1 it reports
@@ -70,8 +76,10 @@ declares and which the app gets that way.
   mob_scene3d on the Mac mini.
 - Not covered: plugin C/ObjC NIFs (`lang: :c` / `:objc`) and project NIFs,
   which are compiled straight into the app link rather than into an archive
-  on this path; a symbol one plugin's archive expects another plugin to
-  define (none do today); and a framework symbol the app doesn't link (the
+  on this path; a symbol one plugin's archive expects another plugin's
+  `cpp_archive` to define (a symbol another plugin's *inline* NIF defines is
+  allowed since 0.7.33, see the correction above; this record first said no
+  cross-plugin reference was supported); and a framework symbol the app doesn't link (the
   check accepts any SDK export; the real link still fails on a live one).
 - `-undefined dynamic_lookup` is deprecated on iOS (ld prints a warning,
   captured with the probe's output). If a future ld drops it, the check fails

@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.7.33] - 2026-11-28
+
 ### Added
 
 - **cpp_archive plugin NIFs can isolate their symbols.** A `lang:
