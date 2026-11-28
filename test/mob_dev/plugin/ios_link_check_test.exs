@@ -102,11 +102,21 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
       """)
 
       # mob_audio_io's mai_core.c makes its helpers static through a macro
-      # (MAI_HELPER); a text scan read them as exported.
+      # (MAI_HELPER); a text scan read them as exported. The ERTS internal
+      # header stands in for what the device and release builds put on the
+      # include path (erts-*/include/internal).
+      File.mkdir_p!(Path.join(otp, "erts-99/include/internal"))
+
+      File.write!(
+        Path.join(otp, "erts-99/include/internal/fixture_internal.h"),
+        "typedef int fx_t;\n"
+      )
+
       File.write!(Path.join(provider, "priv/native/common/core.c"), """
+      #include <fixture_internal.h>
       #define PROVIDER_HELPER static __attribute__((unused))
       static int registered;
-      int provider_register(const char *name, void *ctx) { (void)name; (void)ctx; return ++registered; }
+      fx_t provider_register(const char *name, void *ctx) { (void)name; (void)ctx; return ++registered; }
       PROVIDER_HELPER void provider__set_error(const char *msg) { (void)msg; }
       #if 0
       int provider_android_only(void) { return 0; }

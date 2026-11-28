@@ -166,7 +166,8 @@ defmodule MobDev.Plugin.IosLinkCheck do
   # What the activated plugins' inline iOS NIFs export, read off the objects
   # they compile to, so macros (`#define HELPER static`), inactive `#if`
   # branches and included files count exactly as the app build sees them.
-  # Same include paths as the app build's plugin NIF compile (build.zig).
+  # Same include paths as the app build's plugin NIF compile (build.zig,
+  # build_device.zig, Release): erts include, include/internal, the arch dir.
   defp plugin_symbols([], _sdk, _target_id, _otp_dir, _mob_dir, _dir), do: {:ok, MapSet.new()}
 
   defp plugin_symbols(sources, sdk, target_id, otp_dir, mob_dir, dir) do
@@ -174,7 +175,9 @@ defmodule MobDev.Plugin.IosLinkCheck do
       otp_dir
       |> Path.join("erts-*/include")
       |> Path.wildcard()
-      |> Enum.flat_map(&[&1 | Path.wildcard(Path.join(&1, "*-apple-*"))])
+      |> Enum.flat_map(
+        &([&1, Path.join(&1, "internal")] ++ Path.wildcard(Path.join(&1, "*-apple-*")))
+      )
 
     mob_includes = if mob_dir, do: [Path.join(mob_dir, "ios")], else: []
     includes = Enum.map(erts_includes ++ mob_includes, &("-I" <> &1))
