@@ -15,6 +15,15 @@
   (`-fvisibility=hidden`). `:prebuilt` archives still link separately. `mix
   mob.validate_plugin` and the build reject a non-boolean value. See
   `decisions/2026-11-27-cpp-archive-isolate-symbols.md`.
+- **The iOS plugin link check accepts what another activated plugin's iOS
+  NIF exports.** A `cpp_archive` NIF that calls another plugin's C interface
+  (mob_webrtc's audio NIF calling mob_audio_io's `mai_register`) used to fail
+  the check, which only knew the BEAM, mob core and the SDK. When symbols are
+  still unresolved, the check compiles the activated plugins' inline iOS NIFs
+  (`lang: :c` / `:objc`) with the app build's include paths and allows what
+  those objects export, so a helper a macro makes `static`, or one in an
+  inactive `#if` branch, still fails it. A provider NIF that doesn't compile
+  fails the check, naming its source.
 
 ### Fixed
 

@@ -101,9 +101,16 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
       #import <Foundation/Foundation.h>
       """)
 
+      # mob_audio_io's mai_core.c makes its helpers static through a macro
+      # (MAI_HELPER); a text scan read them as exported.
       File.write!(Path.join(provider, "priv/native/common/core.c"), """
+      #define PROVIDER_HELPER static __attribute__((unused))
       static int registered;
       int provider_register(const char *name, void *ctx) { (void)name; (void)ctx; return ++registered; }
+      PROVIDER_HELPER void provider__set_error(const char *msg) { (void)msg; }
+      #if 0
+      int provider_android_only(void) { return 0; }
+      #endif
       """)
 
       provider_plugin =
@@ -115,13 +122,14 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
            ]
          }}
 
-      archive =
-        archive!(tmp, "uses_provider", """
-        extern int provider_register(const char *name, void *ctx);
-        int fixture_nif_nif_init(void) { return provider_register("fixture", 0); }
+      uses = fn name, fun ->
+        archive!(tmp, name, """
+        extern int #{fun}(const char *name, void *ctx);
+        int fixture_nif_nif_init(void) { return #{fun}("fixture", 0); }
         """)
+      end
 
-      check = fn activated ->
+      check = fn archive, activated ->
         IosLinkCheck.check(spec, :ios_sim, archive, [],
           otp_dir: otp,
           mob_dir: mob,
@@ -129,9 +137,41 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
         )
       end
 
-      assert check.([provider_plugin]) == :ok
-      assert {:error, msg} = check.([])
+      archive = uses.("uses_provider", "provider_register")
+      assert check.(archive, [provider_plugin]) == :ok
+      assert {:error, msg} = check.(archive, [])
       assert msg =~ "_provider_register"
+
+      for fun <- ["provider__set_error", "provider_android_only"] do
+        assert {:error, msg} = check.(uses.("uses_#{fun}", fun), [provider_plugin])
+        assert msg =~ "_#{fun}"
+      end
+    end
+
+    test "a provider NIF that doesn't compile fails the check, naming its source",
+         %{tmp_dir: tmp, otp: otp, mob: mob, spec: spec} do
+      provider = Path.join(tmp, "broken")
+      File.mkdir_p!(Path.join(provider, "priv/native/ios"))
+      File.write!(Path.join(provider, "priv/native/ios/broken_nif.c"), "int broken( {\n")
+
+      plugin =
+        {provider,
+         %{name: :broken, nifs: [%{module: :broken_nif, native_dir: "priv/native/ios", lang: :c}]}}
+
+      archive =
+        archive!(tmp, "uses_missing", """
+        extern int nowhere(void);
+        int fixture_nif_nif_init(void) { return nowhere(); }
+        """)
+
+      assert {:error, msg} =
+               IosLinkCheck.check(spec, :ios_sim, archive, [],
+                 otp_dir: otp,
+                 mob_dir: mob,
+                 plugin_sources: MobDev.Plugin.Merge.nif_sources([plugin], :ios)
+               )
+
+      assert msg =~ "broken_nif.c"
     end
   end
 
@@ -156,30 +196,6 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
                  "_mob_register_permission_handler",
                  "_OBJC_CLASS_$_MobNode",
                  "_OBJC_METACLASS_$_MobNode"
-               ])
-    end
-  end
-
-  describe "included_sources/1" do
-    @describetag :tmp_dir
-
-    test "follows quoted includes and imports transitively, once each, not system ones",
-         %{tmp_dir: tmp} do
-      File.mkdir_p!(Path.join(tmp, "ios"))
-      File.mkdir_p!(Path.join(tmp, "common"))
-      File.write!(Path.join(tmp, "ios/nif.m"), ~s(#include "../common/a.c"\n#import "b.c"\n))
-      File.write!(Path.join(tmp, "ios/b.c"), ~s(#include <stdio.h>\n#include "../common/a.c"\n))
-
-      File.write!(
-        Path.join(tmp, "common/a.c"),
-        ~s|  # include "missing.h"\nint a(void) { return 0; }\n|
-      )
-
-      assert IosLinkCheck.included_sources([Path.join(tmp, "ios/nif.m")]) ==
-               Enum.sort([
-                 Path.join(tmp, "ios/nif.m"),
-                 Path.join(tmp, "ios/b.c"),
-                 Path.join(tmp, "common/a.c")
                ])
     end
   end
