@@ -499,6 +499,21 @@ defmodule MobDev.Plugin.ManifestTest do
                &(&1 =~ ":prebuilt must be a map")
              )
     end
+
+    test ":isolate_symbols accepts a boolean and rejects anything else" do
+      for flag <- [true, false] do
+        m = archive(%{isolate_symbols: flag})
+        assert {:ok, ^m} = Manifest.validate(m)
+      end
+
+      for bad <- ["yes", 1, nil] do
+        assert Enum.any?(
+                 errors_for(archive(%{isolate_symbols: bad})),
+                 &(&1 =~ ":isolate_symbols must be true or false")
+               ),
+               inspect(bad)
+      end
+    end
   end
 
   describe "tier/1" do

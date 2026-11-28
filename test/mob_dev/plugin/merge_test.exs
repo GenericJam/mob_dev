@@ -283,6 +283,14 @@ defmodule MobDev.Plugin.MergeTest do
       assert spec.prebuilt == prebuilt
       assert spec.includes == ["/a/inc", {:prebuilt, "fil/include"}]
     end
+
+    test "carries :isolate_symbols, defaulting to false" do
+      entry = %{module: :x, lang: :cpp_archive, sources: ["a.c"], nm_symbol: "x_nif_init"}
+      isolated = Map.merge(entry, %{module: :y, nm_symbol: "y_nif_init", isolate_symbols: true})
+
+      assert [%{module: :x, isolate_symbols: false}, %{module: :y, isolate_symbols: true}] =
+               Merge.static_archives([{"/a", base(%{nifs: [entry, isolated]})}])
+    end
   end
 
   describe "zig_nif_sources/1" do

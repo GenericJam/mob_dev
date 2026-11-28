@@ -1,5 +1,30 @@
 ## [Unreleased]
 
+### Added
+
+- **cpp_archive plugin NIFs can isolate their symbols.** A `lang:
+  :cpp_archive` entry with `isolate_symbols: true` is prelinked after
+  compiling (`ld -r -exported_symbol` on iOS, `ld.lld -r` plus `llvm-objcopy
+  --keep-global-symbol` on Android), so `lib<module>.a` holds one object whose
+  only global definition is its `:nm_symbol` (Objective-C classes stay global,
+  so a class two NIFs both define is still a link error). Two NIFs that define
+  the same C globals (unifex-generated glue in `ex_dtls` and `ex_libsrtp`) then
+  link into one app. The build fails, naming the symbols, if anything else
+  stays global, if a common symbol remains (Apple's `ld -r` keeps commons
+  global; compile with `-fno-common`), or if the init came out hidden
+  (`-fvisibility=hidden`). `:prebuilt` archives still link separately. `mix
+  mob.validate_plugin` and the build reject a non-boolean value. See
+  `decisions/2026-11-27-cpp-archive-isolate-symbols.md`.
+- **The iOS plugin link check accepts what another activated plugin's iOS
+  NIF exports.** A `cpp_archive` NIF that calls another plugin's C interface
+  (mob_webrtc's audio NIF calling mob_audio_io's `mai_register`) used to fail
+  the check, which only knew the BEAM, mob core and the SDK. When symbols are
+  still unresolved, the check compiles the activated plugins' inline iOS NIFs
+  (`lang: :c` / `:objc`) with the app build's include paths and allows what
+  those objects export, so a helper a macro makes `static`, or one in an
+  inactive `#if` branch, still fails it. A provider NIF that doesn't compile
+  fails the check, naming its source.
+
 ### Fixed
 
 - **`mix mob.deploy --dist-port` now reaches a physical iPhone.** It was

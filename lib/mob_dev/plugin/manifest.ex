@@ -384,9 +384,23 @@ defmodule MobDev.Plugin.Manifest do
     |> check_archive_symbol_matches_module(nif, i)
     |> check_archive_includes(nif, i)
     |> check_archive_prebuilt(nif, i)
+    |> check_archive_isolate_symbols(nif, i)
   end
 
   defp check_nif_cpp_archive(errors, _nif, _i), do: errors
+
+  # `:isolate_symbols` (optional) prelinks the archive so only `:nm_symbol`
+  # stays global (`MobDev.Plugin.CppArchive`). A non-boolean is rejected rather
+  # than read as false: a plugin that asked for isolation must get it.
+  defp check_archive_isolate_symbols(errors, %{isolate_symbols: flag}, i)
+       when not is_boolean(flag),
+       do: [
+         "nifs entry ##{i}: cpp_archive :isolate_symbols must be true or false, " <>
+           "got: #{inspect(flag)}"
+         | errors
+       ]
+
+  defp check_archive_isolate_symbols(errors, _nif, _i), do: errors
 
   # The driver table builds the archive's libname and init symbol from
   # `:module` (`lib<module>.a`, `<module>_nif_init`), and `Merge.static_archives`
