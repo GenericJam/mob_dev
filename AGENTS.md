@@ -712,6 +712,13 @@ narrowing functions). Don't make them private:
   `parse_callback_request/2`, `token_request_body/5` and `sign_in/6` (the
   Google sign-in's loopback listener, `state` check and PKCE verifier; MOB-555).
   See `decisions/2026-11-27-google-oauth-loopback-state-pkce.md`
+- `NativeBuild.patch_epmd_source/1`, `guard_epmd_run_daemon/1` and
+  `patch_epmd_accept/1` (the in-place EPMD source patches of iOS device dev
+  builds: the `NO_DAEMON` guard, and the quiet retry on transient accept
+  errors that keeps a screen lock from killing the app or filling the phone,
+  GenericJam/mob#215). The tests pin `do_accept` from both cached runtimes and
+  compile and run the patched C. See
+  `decisions/2026-11-30-ios-epmd-quiet-accept-retry.md`
 
 If you make any of these private, every downstream test breaks loudly — but
 you'll lose the ability to evolve the parsers safely.
