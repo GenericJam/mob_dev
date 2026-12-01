@@ -46,14 +46,26 @@ defmodule MobDev.OtpRequiredApps do
   end
 
   @doc """
-  The apps the `.app` file at `path` needs started or loaded: its
-  `applications` and `included_applications`. `[]` when it can't be read.
+  The apps the `.app` file at `path` needs, split as `{required, optional}`:
+  `required` are its `applications` and `included_applications` not listed
+  in `optional_applications`, `optional` are those that are. Both `[]` when
+  the file can't be read.
   """
-  @spec app_dependencies(Path.t()) :: [String.t()]
-  def app_dependencies(path) do
-    case read_app(path) do
-      {:ok, _name, deps} -> deps
-      :error -> []
+  @spec split_app_dependencies(Path.t()) :: {[String.t()], [String.t()]}
+  def split_app_dependencies(path) do
+    case :file.consult(String.to_charlist(path)) do
+      {:ok, [{:application, _name, props}]} when is_list(props) ->
+        optional = Keyword.get(props, :optional_applications, [])
+
+        {opt, req} =
+          (Keyword.get(props, :applications, []) ++
+             Keyword.get(props, :included_applications, []))
+          |> Enum.split_with(&(&1 in optional))
+
+        {Enum.map(req, &to_string/1), Enum.map(opt, &to_string/1)}
+
+      _ ->
+        {[], []}
     end
   end
 

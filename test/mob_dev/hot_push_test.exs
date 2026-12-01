@@ -222,6 +222,78 @@ defmodule MobDev.HotPushTest do
     end
   end
 
+  describe "runtime_closure/3 (optional applications)" do
+    @describetag :tmp_dir
+
+    # phoenix's shape: jason and bandit are optional applications.
+    setup %{tmp_dir: build} do
+      write_app(build, "my_app", applications: ~w(kernel phoenix gettext_sigils)a)
+
+      write_app(build, "phoenix",
+        applications: ~w(kernel jason bandit)a,
+        optional_applications: ~w(jason bandit)a
+      )
+
+      write_app(build, "gettext_sigils",
+        applications: ~w(kernel igniter)a,
+        optional_applications: ~w(igniter)a
+      )
+
+      write_app(build, "jason", applications: ~w(kernel)a)
+      write_app(build, "igniter", applications: ~w(kernel sourceror)a)
+      write_app(build, "sourceror", applications: ~w(kernel)a)
+      :ok
+    end
+
+    test "follows optional applications, as mix release does", %{tmp_dir: build} do
+      # An app that calls Jason without declaring it (ecto_sqlite3) relies on
+      # this: jason ships because phoenix lists it.
+      assert {libs, []} = MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, [])
+
+      for app <- ~w(my_app phoenix jason bandit gettext_sigils igniter sourceror) do
+        assert MapSet.member?(libs, app), "#{app} should ship"
+      end
+    end
+
+    test "leaves out an excluded optional app and what only it needs", %{tmp_dir: build} do
+      assert {libs, excluded} =
+               MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["igniter"])
+
+      refute MapSet.member?(libs, "igniter")
+      refute MapSet.member?(libs, "sourceror")
+      assert MapSet.member?(libs, "jason")
+      assert excluded == [{"igniter", ["gettext_sigils"]}]
+    end
+
+    test "still ships an excluded app that something requires", %{tmp_dir: build} do
+      write_app(build, "my_app", applications: ~w(kernel phoenix gettext_sigils jason)a)
+
+      assert {libs, []} =
+               MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+
+      assert MapSet.member?(libs, "jason")
+    end
+
+    test "ships an excluded app required in a later round", %{tmp_dir: build} do
+      # phoenix lists jason as optional (round 1); a lib reached in round 2
+      # requires it.
+      write_app(build, "gettext_sigils", applications: ~w(kernel json_user)a)
+      write_app(build, "json_user", applications: ~w(kernel jason)a)
+
+      assert {libs, []} =
+               MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+
+      assert MapSet.member?(libs, "jason")
+    end
+
+    defp write_app(build, name, props) do
+      ebin = Path.join([build, "lib", name, "ebin"])
+      File.mkdir_p!(ebin)
+      term = {:application, String.to_atom(name), [{:vsn, ~c"1.0.0"} | props]}
+      File.write!(Path.join(ebin, "#{name}.app"), :io_lib.format("~p.~n", [term]))
+    end
+  end
+
   describe "unclaimed_nodes/3 (MOB-330)" do
     test "a watcher's cached node is dropped once another session claims its device" do
       held = %MobDev.Device{

@@ -1152,6 +1152,37 @@ dependencies that uses it at compile time, which for `mob` includes each
 plugin's `~MOB` screens and `use Mob.Screen` modules (mob_camera,
 mob_location, ...). That is Mix doing its job, not something mob_dev can skip.
 
+### Which dependencies ship to the device
+
+Hot pushes (`mix mob.deploy`) and Android native builds and releases ship one
+set of libs, which also decides the OTP libs a slim pass keeps (on iOS too):
+the project's dependencies that are neither `only: :dev` nor `runtime: false`
+(unless re-declared in `extra_applications`), and everything their `.app`
+files list in `applications` and `included_applications`, transitively. As
+with `mix release`, that includes a dependency's `optional_applications`
+whenever they are compiled. An app that calls `Jason` without declaring it
+works because Phoenix lists `jason` as optional. iOS native builds and
+releases copy every compiled BEAM instead.
+
+A release built under `MIX_ENV=prod` with `mob_dev` in `:prod` compiles
+mob_dev's tools too, and they ship through those optional edges (`igniter`
+and `sourceror` through `gettext_sigils`, for one). To leave such apps out,
+name them in `mob.exs`:
+
+```elixir
+config :mob_dev,
+  exclude_optional_apps: [:igniter, :sourceror]
+```
+
+An app listed there is not followed through an optional edge, so neither is
+what only it needs, and each one dropped that way is printed once:
+`igniter left out of the runtime libs: optional for gettext_sigils, listed in
+mob.exs exclude_optional_apps`. It is kept if something requires it (not
+optionally) or the project depends on it. Leave out only apps the device
+never calls: one that is called anyway fails with `UndefinedFunctionError`.
+This doesn't change iOS native builds and releases, which copy every compiled
+BEAM.
+
 ### Application config on the device
 
 Mob apps don't boot as an OTP release, so nothing loads `config/*.exs` on the

@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+### Added
+
+- **`exclude_optional_apps` in `mob.exs`.** Deploys and releases ship a
+  dependency's `optional_applications` whenever they are compiled, as `mix
+  release` does, and that doesn't change. Under `MIX_ENV=prod` with mob_dev in
+  `:prod`, that also ships mob_dev's own tools through optional edges
+  (`igniter` and `sourceror` through `gettext_sigils`). The apps named in
+  `exclude_optional_apps` are no longer followed through an optional edge,
+  and each one dropped that way is printed. One that something requires
+  still ships. The list drives `MobDev.HotPush.runtime_lib_names/0`: hot
+  pushes, Android native builds and releases, NIF activation, and the OTP libs
+  both release slim passes keep. iOS native builds and releases still copy
+  every compiled BEAM. See "Which dependencies ship to the device" in the
+  README.
+
 ## [0.7.35] - 2026-12-01
 
 ### Added
