@@ -723,6 +723,15 @@ narrowing functions). Don't make them private:
   GenericJam/mob#215). The tests pin `do_accept` from both cached runtimes and
   compile and run the patched C. See
   `decisions/2026-11-30-ios-epmd-quiet-accept-retry.md`
+- `MobDev.GooglePlay.SetupWizard.attempt_grant_via_api/5` (the wizard's Play API
+  result handling), `NativeBuild.pythonx_ebin/0` and
+  `install_pythonx_otp_lib_android/1` (the active Mix build path and its
+  Android OTP staging call site)
+- `OtpAssetBundle.runtime_chunks/0`, `strip_beam/2` and `count_files/1` (the
+  Android release BEAM chunk policy, rebuild operation and zip file count)
+- `ReleaseAndroid.stage_and_zip/5`, `add_exqlite!/2` and `build_zip/5` (the
+  Android release staging lifecycle, active-build exqlite copy and configured
+  OTP zip build)
 
 If you make any of these private, every downstream test breaks loudly — but
 you'll lose the ability to evolve the parsers safely.

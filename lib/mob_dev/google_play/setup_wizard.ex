@@ -433,7 +433,9 @@ defmodule MobDev.GooglePlay.SetupWizard do
     end
   end
 
-  defp attempt_grant_via_api(shell, token, sa_email, package_name) do
+  @doc false
+  @spec attempt_grant_via_api(module(), String.t(), String.t(), String.t() | nil, map()) :: :ok
+  def attempt_grant_via_api(shell, token, sa_email, package_name, io \\ %{}) do
     shell.info("")
     shell.info("  To grant access automatically, I need your Play developer account ID.")
     shell.info("  Find it in the Play Console URL:")
@@ -451,18 +453,21 @@ defmodule MobDev.GooglePlay.SetupWizard do
     else
       shell.info("  Granting release access via the Play Developer API...")
 
-      case PlaySetup.grant_release_manager(token, account_id, sa_email, package_name) do
-        :ok ->
+      case PlaySetup.grant_release_manager(token, account_id, sa_email, package_name, io) do
+        {:ok, _user_status} ->
           shell.info(green() <> "  ✓ Release access granted" <> reset())
           :ok
 
-        {:error, {:no_app_permissions, reason}} ->
-          shell.info(yellow() <> "  ! App permission grant failed: #{reason}" <> reset())
-          print_no_app_permissions_instructions(shell, sa_email, package_name)
+        {:error, {:no_app_permissions, user_status, reason}} ->
+          shell.info(
+            yellow() <> "  ! App permission grant failed: #{format_reason(reason)}" <> reset()
+          )
+
+          print_no_app_permissions_instructions(shell, sa_email, package_name, user_status)
           :ok
 
         {:error, reason} ->
-          shell.info(yellow() <> "  ! API grant failed: #{reason}" <> reset())
+          shell.info(yellow() <> "  ! API grant failed: #{format_reason(reason)}" <> reset())
           shell.info("  Falling back to manual instructions:")
           print_manual_grant_instructions(shell, sa_email)
           :ok
@@ -470,12 +475,19 @@ defmodule MobDev.GooglePlay.SetupWizard do
     end
   end
 
-  # users.create succeeded, grants.create did not: the service account is a
-  # user of the developer account with no permission at all, so "Invite new
-  # users" would find it already there.
-  defp print_no_app_permissions_instructions(shell, sa_email, package_name) do
+  defp print_no_app_permissions_instructions(shell, sa_email, package_name, :created) do
     shell.info("  #{sa_email} was added to your developer account, but with no")
     shell.info("  permission yet. Give it one in Play Console:")
+    print_app_permission_steps(shell, sa_email, package_name)
+  end
+
+  defp print_no_app_permissions_instructions(shell, sa_email, package_name, :existing) do
+    shell.info("  #{sa_email} was already in your developer account, but the")
+    shell.info("  app permission was not added. Give it one in Play Console:")
+    print_app_permission_steps(shell, sa_email, package_name)
+  end
+
+  defp print_app_permission_steps(shell, sa_email, package_name) do
     shell.info("")
     shell.info("    Play Console → Users and permissions → #{sa_email}")
     shell.info("    App permissions → Add app → #{package_name}")
@@ -487,6 +499,9 @@ defmodule MobDev.GooglePlay.SetupWizard do
       "  upload a first AAB from Play Console, then grant as above or re-run this wizard."
     )
   end
+
+  defp format_reason(reason) when is_binary(reason), do: reason
+  defp format_reason(reason), do: inspect(reason)
 
   defp print_manual_grant_instructions(shell, sa_email) do
     shell.info("  Complete these two steps in Play Console to grant publishing access:")

@@ -49,10 +49,10 @@ defmodule MobDev.OtpAssetBundle do
   5. **macOS AppleDouble files** (`._*`), which mob's OTP tarballs carry next
      to almost every file. Removed first: a `._*.beam` is not a BEAM.
   6. **Optional BEAM chunks** — every `.beam` of the tree, the app's flat
-     directory included, goes through `Mix.Release.strip_beam/2`, as
-     `mix release` does: `Dbgi`, `Docs`, `ExCk`, `CInf`... go, `Attr` stays
-     (`Module.__info__(:attributes)`, behaviours). A BEAM that cannot be
-     stripped fails the build.
+     directory included, is rebuilt with OTP 29's significant chunks plus `Attr`
+     (the device's runtime). `Dbgi`, `Docs`, `ExCk`, `CInf`... go; `Attr`
+     stays (`Module.__info__(:attributes)`, behaviours). A BEAM that cannot
+     be stripped fails the build.
 
   `.so` files inside OTP libs (e.g. `priv/lib/asn1.so`) are KEPT in the zip —
   they're loaded by the BEAM at runtime via `dlopen()`, which works fine from
@@ -205,12 +205,21 @@ defmodule MobDev.OtpAssetBundle do
     :ok
   end
 
+  # OTP 29's significant chunks plus `Attr` (the runtime also understands the
+  # optional `CInf` and `LocT`, which are dropped). Mix.Release.strip_beam/2
+  # cannot express this exact set: its `:keep` option adds to the build host's
+  # `:beam_lib.significant_chunks/0`, which its docs allow to change. A chunk
+  # absent from a module is skipped.
+  @runtime_chunks ~w(Atom AtU8 Attr Code StrT ImpT ExpT FunT LitT Line Type Meta Recs DbgB)
+
+  @doc false
+  @spec runtime_chunks() :: [String.t()]
+  def runtime_chunks, do: @runtime_chunks
+
   # Strip optional chunks (Dbgi/Docs/ExCk...) from every shipped .beam, the
-  # app's flat `<app>/` directory included, with Mix.Release.strip_beam/2: the
-  # chunks `mix release --strip-beams` keeps, `Attr` among them, which
-  # `beam_lib:strip/1` would drop. Drops ~30-60% per .beam. The host's OTP
-  # and the bundled one are the same major version, so the rewrite is
-  # binary-safe. A failure is returned, never ignored: the old pass ran
+  # app's flat `<app>/` directory included, keeping exactly the chunks the
+  # device runtime understands. Drops ~30-60% per .beam. A failure is returned,
+  # never ignored: the old pass ran
   # `beam_lib:strip_release/1` under `catch`, which stopped at the first
   # AppleDouble file and left every BEAM unstripped without a word.
   defp strip_beam_chunks(staging) do
@@ -220,7 +229,7 @@ defmodule MobDev.OtpAssetBundle do
       |> Path.wildcard(match_dot: false)
       |> Enum.flat_map(fn path ->
         with {:ok, binary} <- File.read(path),
-             {:ok, stripped} <- Mix.Release.strip_beam(binary),
+             {:ok, stripped} <- strip_beam(binary),
              :ok <- File.write(path, stripped) do
           []
         else
@@ -236,6 +245,21 @@ defmodule MobDev.OtpAssetBundle do
         {:error,
          "could not strip #{length(failures)} BEAM file(s), first: " <>
            inspect(Enum.take(failures, 5))}
+    end
+  end
+
+  @doc false
+  @spec strip_beam(binary(), [String.t()]) ::
+          {:ok, binary()} | {:error, module(), term()}
+  def strip_beam(binary, chunk_names \\ @runtime_chunks) do
+    chunks = Enum.map(chunk_names, &String.to_charlist/1)
+
+    case :beam_lib.chunks(binary, chunks, [:allow_missing_chunks]) do
+      {:ok, {_, present}} ->
+        :beam_lib.build_module(for {name, chunk} <- present, is_binary(chunk), do: {name, chunk})
+
+      {:error, _, _} = error ->
+        error
     end
   end
 
@@ -284,20 +308,27 @@ defmodule MobDev.OtpAssetBundle do
     File.mkdir_p!(Path.dirname(target_zip_path))
     File.rm(target_zip_path)
 
-    case System.cmd("zip", ["-9rq", target_zip_path, "."], cd: staging, stderr_to_stdout: true) do
-      {_, 0} ->
-        zipped = count_files(staging)
-        zip_size_kb = div(File.stat!(target_zip_path).size, 1024)
-        {:ok, %{zipped_files: zipped, zip_size_kb: zip_size_kb}}
-
-      {out, code} ->
-        {:error, "zip failed (#{code}): #{out}"}
+    with {_, 0} <-
+           System.cmd("zip", ["-9rq", target_zip_path, "."], cd: staging, stderr_to_stdout: true),
+         {:ok, zipped} <- count_files(staging) do
+      zip_size_kb = div(File.stat!(target_zip_path).size, 1024)
+      {:ok, %{zipped_files: zipped, zip_size_kb: zip_size_kb}}
+    else
+      {:error, _} = error -> error
+      {out, code} -> {:error, "zip failed (#{code}): #{out}"}
     end
   end
 
-  defp count_files(dir) do
-    {out, 0} = System.cmd("find", [dir, "-type", "f"], stderr_to_stdout: true)
-    out |> String.split("\n", trim: true) |> length()
+  @doc false
+  @spec count_files(Path.t()) :: {:ok, non_neg_integer()} | {:error, String.t()}
+  def count_files(dir) do
+    case System.cmd("find", [dir, "-type", "f"], stderr_to_stdout: true) do
+      {out, 0} ->
+        {:ok, out |> String.split("\n", trim: true) |> length()}
+
+      {out, code} ->
+        {:error, "counting the zipped files failed (find exited #{code}): #{String.trim(out)}"}
+    end
   end
 
   defp du_kb(path) do

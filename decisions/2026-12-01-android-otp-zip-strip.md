@@ -1,4 +1,4 @@
-# Android otp.zip: strip every BEAM with Mix.Release.strip_beam/2, fail on error
+# Android otp.zip: strip every BEAM to the device runtime's chunks, fail on error
 
 - Date: 2026-12-01
 - Status: accepted
@@ -24,12 +24,12 @@ the app's exqlite.
 ## Decision
 
 - Delete `._*` files first.
-- Strip every `.beam` of the staging tree with `Mix.Release.strip_beam/2`,
-  one file at a time, and return an error naming the files that fail. A build
-  that cannot strip is a build that silently ships debug info, so it stops.
-  `Mix.Release.strip_beam/2` rather than `beam_lib:strip/1`: it keeps the
-  chunks `mix release --strip-beams` keeps, `Attr` among them, which
-  `beam_lib:strip/1` drops.
+- Strip every `.beam` of the staging tree one file at a time, and return an
+  error naming the files that fail. A build that cannot strip is a build that
+  silently ships debug info, so it stops. Rebuild each module with the explicit
+  OTP 29 runtime chunk set (`Atom AtU8 Attr Code StrT ImpT ExpT FunT LitT Line
+  Type Meta Recs DbgB`). `Mix.Release.strip_beam/2` cannot enforce that exact
+  set: its `:keep` option adds to the build host's significant chunks.
 - Remove `erts-*/{doc,man,src,include}`, `lib/*/doc` and `usr/include` with
   the `lib/*/{src,include}` already removed. A running BEAM never reads them.
 - `ReleaseAndroid` removes the runtime's `lib/exqlite-*` before staging the
@@ -44,12 +44,21 @@ the app's exqlite.
 ## Consequences
 
 - On one app: `otp.zip` 40.0 MB → 11.4 MB, AAB 88.1 MB → 59.9 MB.
-- Stack traces from release builds lose line-level debug info, as they would
-  from `mix release --strip-beams`. Docs (`h/1`, `Code.fetch_docs/1`) are gone
-  on the device.
+- Release builds retain the `Line` chunk used for stack-trace locations, but
+  lose the full `Dbgi` debugging metadata as they would from
+  `mix release --strip-beams`. Docs (`h/1`, `Code.fetch_docs/1`) are gone on
+  the device.
 - A lib named in `android_strip_extra_prefixes` that the app does load
   crashes it at runtime. Nothing checks this at build time.
-- The host's OTP rewrites BEAMs built by the runtime's OTP. They share a major
-  version (`decisions/2026-10-22-otp-29.1.2-runtime-no-host-otp-apps.md`), so
-  the chunk format is the same.
+- The host's OTP rewrites BEAMs built by the runtime's OTP, but the retained
+  chunks are chosen for the device runtime rather than inherited from the
+  host.
 - The iOS release keeps its own strip pass in `release_device.sh`.
+
+Correction recorded 2026-12-01: the original decision used
+`Mix.Release.strip_beam/2` and claimed host/runtime major-version parity made
+the result stable. That helper retains the host's
+`:beam_lib.significant_chunks/0`, whose documented set may change, so the
+Android result still depended on the host. The original Consequences section
+also stated that stack traces lose line-level debug info; `Line` is retained
+and `Dbgi` is what is dropped. The text above replaces both claims.
