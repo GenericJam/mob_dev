@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+
+- **`android_strip_extra_prefixes` in `mob.exs`.** OTP libs to drop from the
+  Android `otp.zip` on top of the default strip list, even if the app's
+  dependency closure names them. See
+  `guides/publishing_to_google_play.md`.
+
 ### Fixed
 
 - **`MIX_ENV=prod mix mob.release` ships what it compiled.** The release
@@ -14,6 +21,21 @@
   file, when the app ships exqlite but it isn't compiled in that env. Dev-only
   paths still read `_build/dev`; `mix mob.deploy` runs in `dev`.
   (`decisions/2026-12-01-release-reads-current-build-path.md`)
+- **The Android `otp.zip` is slimmed for real.** The slim pass mostly did
+  nothing on mob's OTP tarballs: they carry macOS AppleDouble files (`._*`,
+  937 of them `._*.beam`), `beam_lib:strip_release/1` stopped at the first one
+  under a `catch` that ignored the result, and it never walked the app's own
+  directory. AppleDouble files are now removed first, every `.beam` goes
+  through `Mix.Release.strip_beam/2` (which keeps `Attr`, as `mix release`
+  does), and a `.beam` that can't be stripped fails the build. erts and lib
+  docs, man pages and `usr/include` are dropped too. On one app: `otp.zip`
+  40.0 MB → 11.4 MB, AAB 88.1 MB → 59.9 MB.
+- **An Android release ships one exqlite.** The cached runtime's own
+  `lib/exqlite-*` (0.36.0) shipped next to the app's, and which one loaded was
+  left to chance. It is removed before the app's is staged.
+- **`MobDev.OtpAssetBundle.build/3` cleans up after itself** when a step fails
+  or raises, and reports a failed `find` as an error instead of a `MatchError`.
+  (`decisions/2026-12-01-android-otp-zip-strip.md`)
 
 ## [0.7.34] - 2026-12-01
 

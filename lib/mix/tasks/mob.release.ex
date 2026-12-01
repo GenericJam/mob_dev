@@ -70,7 +70,7 @@ defmodule Mix.Tasks.Mob.Release do
        `jniLibs/<abi>/lib<app>.so` links the current plugins instead of
        whatever the last deploy left there. Needs zig and the NDK, not a device.
     3. Stages a temp tree: OTP runtime + app BEAMs + exqlite BEAMs.
-    4. Runs `MobDev.OtpAssetBundle.build/2` to produce
+    4. Runs `MobDev.OtpAssetBundle.build/3` to produce
        `android/app/src/release/assets/otp.zip` — stripped and compressed.
        `MobBridge.extractOtpIfNeeded()` extracts this on first launch. The
        release-variant asset dir keeps this out of debug builds.
