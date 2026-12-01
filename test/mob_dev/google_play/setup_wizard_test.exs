@@ -11,6 +11,15 @@ defmodule MobDev.GooglePlay.SetupWizardTest do
   alias MobDev.GooglePlay.PlaySetup
   alias MobDev.GooglePlay.SetupWizard
 
+  defmodule Shell do
+    def info(message) do
+      Process.put(:wizard_messages, [message | Process.get(:wizard_messages, [])])
+      :ok
+    end
+
+    def prompt(_message), do: "123"
+  end
+
   # ── Key filename derivation ──────────────────────────────────────────────────
   # Mirrors the logic in SetupWizard.default_key_filename/1.
 
@@ -95,6 +104,85 @@ defmodule MobDev.GooglePlay.SetupWizardTest do
     end
   end
 
+  describe "attempt_grant_via_api/5" do
+    setup do
+      Process.delete(:wizard_messages)
+      :ok
+    end
+
+    test "reports success when release access is granted for a new or existing user" do
+      for post_replies <- [
+            [{:ok, %{}}, {:ok, %{}}],
+            [{:error, "HTTP 409: already exists"}, {:error, "HTTP 409: already exists"}]
+          ] do
+        Process.delete(:wizard_messages)
+        io = replies(post_replies)
+
+        assert :ok =
+                 SetupWizard.attempt_grant_via_api(
+                   Shell,
+                   "token",
+                   "sa@example.com",
+                   "com.example.app",
+                   io
+                 )
+
+        assert wizard_output() =~ "Release access granted"
+      end
+    end
+
+    test "says a newly created user was added when the app grant fails" do
+      io = replies([{:ok, %{}}, {:error, "HTTP 404: Package not found"}])
+
+      assert :ok =
+               SetupWizard.attempt_grant_via_api(
+                 Shell,
+                 "token",
+                 "sa@example.com",
+                 "com.example.app",
+                 io
+               )
+
+      output = wizard_output()
+      assert output =~ "sa@example.com was added to your developer account"
+      assert output =~ "permission yet"
+    end
+
+    test "says a 409 user already existed when the app grant fails" do
+      io =
+        replies([{:error, "HTTP 409: already exists"}, {:error, "HTTP 404: Package not found"}])
+
+      assert :ok =
+               SetupWizard.attempt_grant_via_api(
+                 Shell,
+                 "token",
+                 "sa@example.com",
+                 "com.example.app",
+                 io
+               )
+
+      output = wizard_output()
+      assert output =~ "sa@example.com was already in your developer account"
+      assert output =~ "app permission was not added"
+      refute output =~ "was added to your developer account"
+    end
+
+    test "prints an unexpected tuple reason instead of raising" do
+      io = replies([{:error, {:quota, :exceeded}}])
+
+      assert :ok =
+               SetupWizard.attempt_grant_via_api(
+                 Shell,
+                 "token",
+                 "sa@example.com",
+                 "com.example.app",
+                 io
+               )
+
+      assert wizard_output() =~ "{:quota, :exceeded}"
+    end
+  end
+
   # ── Cloud setup URL construction ─────────────────────────────────────────────
 
   describe "enable API URL for well-known projects" do
@@ -129,6 +217,23 @@ defmodule MobDev.GooglePlay.SetupWizardTest do
           {:error, "Unknown project: #{input}"}
         end
     end
+  end
+
+  defp replies(replies) do
+    {:ok, agent} = Agent.start_link(fn -> replies end)
+
+    %{
+      post: fn _url, _headers, _body ->
+        Agent.get_and_update(agent, fn [reply | rest] -> {reply, rest} end)
+      end
+    }
+  end
+
+  defp wizard_output do
+    :wizard_messages
+    |> Process.get([])
+    |> Enum.reverse()
+    |> Enum.join("\n")
   end
 
   # ── keystore.properties passphrase handling (MOB-71) ─────────────────────────

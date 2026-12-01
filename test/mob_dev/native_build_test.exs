@@ -2269,6 +2269,28 @@ defmodule MobDev.NativeBuildTest do
              )
     end
 
+    test "stage_empty_priv_otp_lib defaults to Mix.Project.build_path/0", %{tmp: otp_root} do
+      project = setup_project_with_dep("nx_eigen", "1.2.3", "prod")
+      set_mix_build_path(prod_build(project))
+
+      NativeBuild.stage_empty_priv_otp_lib(otp_root, "nx_eigen")
+
+      assert File.exists?(
+               Path.join([otp_root, "lib", "nx_eigen-1.2.3", "ebin", "Elixir.NxEigen.NIF.beam"])
+             )
+    end
+
+    test "install_nx_eigen_otp_lib defaults to Mix.Project.build_path/0", %{tmp: otp_root} do
+      project = setup_project_with_dep("nx_eigen", "1.2.3", "prod")
+      _ = setup_dep_in_project(project, "fine", "0.5.0", "prod")
+      set_mix_build_path(prod_build(project))
+
+      NativeBuild.install_nx_eigen_otp_lib(otp_root)
+
+      assert Enum.sort(File.ls!(Path.join(otp_root, "lib"))) ==
+               ["fine-0.5.0", "nx_eigen-1.2.3"]
+    end
+
     test "install_nx_eigen_otp_lib stages BOTH nx_eigen + fine", %{tmp: otp_root} do
       # Both deps need staging because Fine is the C++ binding helper;
       # any code that consults `:code.priv_dir(:fine)` would crash on
@@ -2282,20 +2304,21 @@ defmodule MobDev.NativeBuildTest do
       assert lib_dirs == ["fine-0.5.0", "nx_eigen-1.2.3"]
     end
 
-    # Helper: build a fake project containing _build/dev/lib/<app>/ebin/
+    # Helper: build a fake project containing _build/<env>/lib/<app>/ebin/
     # with one .beam + a .app file the staging code expects.
-    defp setup_project_with_dep(app, vsn) do
+    defp setup_project_with_dep(app, vsn, env \\ "dev") do
       tmp = Path.join(System.tmp_dir!(), "mobdev_proj_#{System.unique_integer([:positive])}")
       File.mkdir_p!(tmp)
       on_exit(fn -> File.rm_rf!(tmp) end)
-      setup_dep_in_project(tmp, app, vsn)
+      setup_dep_in_project(tmp, app, vsn, env)
       tmp
     end
 
     defp dev_build(project), do: Path.join([project, "_build", "dev"])
+    defp prod_build(project), do: Path.join([project, "_build", "prod"])
 
-    defp setup_dep_in_project(project, app, vsn) do
-      ebin = Path.join([project, "_build", "dev", "lib", app, "ebin"])
+    defp setup_dep_in_project(project, app, vsn, env \\ "dev") do
+      ebin = Path.join([project, "_build", env, "lib", app, "ebin"])
       File.mkdir_p!(ebin)
 
       File.write!(
@@ -2309,6 +2332,36 @@ defmodule MobDev.NativeBuildTest do
       )
 
       project
+    end
+
+    defp set_mix_build_path(path) do
+      previous = System.get_env("MIX_BUILD_PATH")
+      System.put_env("MIX_BUILD_PATH", path)
+      on_exit(fn -> restore_env("MIX_BUILD_PATH", previous) end)
+    end
+  end
+
+  describe "install_pythonx_otp_lib_android/1" do
+    @describetag :tmp_dir
+
+    test "stages Pythonx from Mix.Project.build_path/0", %{tmp_dir: dir} do
+      build_path = Path.join([dir, "_build", "prod"])
+      ebin = Path.join([build_path, "lib", "pythonx", "ebin"])
+      otp_dir = Path.join(dir, "otp")
+      app_content = ~s({application,pythonx,[{vsn,"0.5.1"}]}.)
+      File.mkdir_p!(ebin)
+      File.write!(Path.join(ebin, "Elixir.Pythonx.beam"), "pythonx beam")
+      File.write!(Path.join(ebin, "pythonx.app"), app_content)
+      set_mix_build_path(build_path)
+
+      assert NativeBuild.pythonx_ebin() == ebin
+      assert :ok = NativeBuild.install_pythonx_otp_lib_android(otp_dir)
+
+      staged_lib = Path.join([otp_dir, "lib", "pythonx-0.5.1"])
+      staged_ebin = Path.join(staged_lib, "ebin")
+      assert File.read!(Path.join(staged_ebin, "Elixir.Pythonx.beam")) == "pythonx beam"
+      assert File.read!(Path.join(staged_ebin, "pythonx.app")) == app_content
+      assert File.dir?(Path.join(staged_lib, "priv"))
     end
   end
 

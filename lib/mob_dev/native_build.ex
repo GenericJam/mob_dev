@@ -1060,25 +1060,29 @@ defmodule MobDev.NativeBuild do
   # is per-cache, not per-device. x86_64 emulator support would require
   # a per-device push (TODO). Apple Silicon Macs run arm64 Android
   # emulators natively, so the arm64-only restriction is rarely felt.
-  defp install_pythonx_otp_lib_android do
-    pythonx_vsn = read_pythonx_version()
+  @doc false
+  @spec install_pythonx_otp_lib_android(Path.t()) :: :ok
+  def install_pythonx_otp_lib_android(
+        otp_dir \\ MobDev.OtpDownloader.android_otp_dir("arm64-v8a")
+      ) do
+    pythonx_ebin = pythonx_ebin()
+    pythonx_vsn = read_pythonx_version(pythonx_ebin)
 
     if pythonx_vsn do
-      otp_dir = MobDev.OtpDownloader.android_otp_dir("arm64-v8a")
       pythonx_lib_dir = Path.join([otp_dir, "lib", "pythonx-#{pythonx_vsn}"])
 
       File.rm_rf!(pythonx_lib_dir)
       File.mkdir_p!(Path.join(pythonx_lib_dir, "ebin"))
       File.mkdir_p!(Path.join(pythonx_lib_dir, "priv"))
 
-      Path.wildcard(Path.join(pythonx_ebin(), "*.beam"))
+      Path.wildcard(Path.join(pythonx_ebin, "*.beam"))
       |> Enum.each(fn src ->
         cp(src, Path.join([pythonx_lib_dir, "ebin", Path.basename(src)]))
       end)
 
-      if File.exists?(Path.join(pythonx_ebin(), "pythonx.app")) do
+      if File.exists?(Path.join(pythonx_ebin, "pythonx.app")) do
         cp(
-          Path.join(pythonx_ebin(), "pythonx.app"),
+          Path.join(pythonx_ebin, "pythonx.app"),
           Path.join([pythonx_lib_dir, "ebin", "pythonx.app"])
         )
       end
@@ -1093,10 +1097,10 @@ defmodule MobDev.NativeBuild do
     :ok
   end
 
-  defp read_pythonx_version do
+  defp read_pythonx_version(pythonx_ebin) do
     cond do
-      File.exists?(Path.join(pythonx_ebin(), "pythonx.app")) ->
-        case File.read(Path.join(pythonx_ebin(), "pythonx.app")) do
+      File.exists?(Path.join(pythonx_ebin, "pythonx.app")) ->
+        case File.read(Path.join(pythonx_ebin, "pythonx.app")) do
           {:ok, content} ->
             case Regex.run(Regex.compile!(~S<{vsn,\s*"([^"]+)"}>), content) do
               [_, vsn] -> vsn
@@ -1114,7 +1118,9 @@ defmodule MobDev.NativeBuild do
 
   # pythonx's ebin in the current Mix env's build path: `_build/prod` for a
   # `MIX_ENV=prod` release, which never compiles into `_build/dev`.
-  defp pythonx_ebin, do: Path.join([Mix.Project.build_path(), "lib", "pythonx", "ebin"])
+  @doc false
+  @spec pythonx_ebin() :: Path.t()
+  def pythonx_ebin, do: Path.join([Mix.Project.build_path(), "lib", "pythonx", "ebin"])
 
   # Cross-compiles Pythonx's NIF (deps/pythonx/c_src/{pythonx,python}.cpp)
   # for Android against the NDK and the Chaquopy headers. Output drops

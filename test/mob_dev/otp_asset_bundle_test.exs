@@ -54,6 +54,7 @@ defmodule MobDev.OtpAssetBundleTest do
 
       try do
         assert {:ok, info} = OtpAssetBundle.build(source, target_zip)
+        assert is_integer(info.zipped_files)
         assert info.zipped_files > 0
         assert info.zip_size_kb >= 0
         assert File.exists?(target_zip)
@@ -206,27 +207,88 @@ defmodule MobDev.OtpAssetBundleTest do
       end
     end
 
-    test "strips Dbgi and Docs from every BEAM, the app's flat dir included, and keeps Attr" do
+    test "keeps exactly the OTP 29 runtime chunks and the stripped BEAM still loads" do
       source = build_fake_otp_tree()
       File.mkdir_p!(Path.join(source, "my_app"))
-      File.write!(Path.join(source, "my_app/my_app_fake.beam"), beam(:my_app_fake))
-      assert "Dbgi" in chunk_names(beam(:my_app_fake))
+      original = beam(:my_app_fake)
+      File.write!(Path.join(source, "my_app/my_app_fake.beam"), original)
+      assert "Dbgi" in chunk_names(original)
+      assert "FunT" in chunk_names(original)
+      assert "LitT" in chunk_names(original)
       target_zip = Path.join(System.tmp_dir!(), "mob_otp_test_beam_#{:rand.uniform(999_999)}.zip")
+
+      runtime_chunks = ~w(Atom AtU8 Attr Code StrT ImpT ExpT FunT LitT Line Type Meta Recs DbgB)
+      expected_chunks = Enum.filter(runtime_chunks, &(&1 in chunk_names(original)))
 
       try do
         assert {:ok, _} = OtpAssetBundle.build(source, target_zip)
 
         for path <- ["lib/elixir-1.19.0/ebin/elixir.beam", "my_app/my_app_fake.beam"] do
           chunks = target_zip |> zip_entry(path) |> chunk_names()
-          refute "Dbgi" in chunks
-          refute "Docs" in chunks
-          assert "Attr" in chunks
-          assert "Code" in chunks
+          assert chunks == expected_chunks
         end
+
+        stripped = zip_entry(target_zip, "my_app/my_app_fake.beam")
+
+        assert {:module, :my_app_fake} =
+                 :code.load_binary(:my_app_fake, ~c"my_app_fake.beam", stripped)
+
+        assert apply(:my_app_fake, :f, []) == :ok
+        assert apply(:my_app_fake, :identity_fun, []).(:kept) == :kept
+        assert apply(:my_app_fake, :literal, []) == %{answer: 42, nested: {:kept, [1, 2, 3]}}
+        assert {:mob_test_attribute, [:kept]} in :my_app_fake.module_info(:attributes)
       after
+        :code.delete(:my_app_fake)
+        :code.purge(:my_app_fake)
         File.rm_rf!(source)
         File.rm(target_zip)
       end
+    end
+
+    test "pins the complete OTP 29 runtime chunk policy" do
+      assert OtpAssetBundle.runtime_chunks() ==
+               ~w(Atom AtU8 Attr Code StrT ImpT ExpT FunT LitT Line Type Meta Recs DbgB)
+    end
+
+    test "strip_beam keeps only the requested chunks" do
+      requested = ~w(AtU8 Code StrT ImpT ExpT)
+
+      assert {:ok, stripped} = OtpAssetBundle.strip_beam(beam(:selected_chunks), requested)
+      assert chunk_names(stripped) == requested
+    end
+
+    test "strip_beam preserves OTP 29 Meta, Recs and DbgB chunks verbatim while dropping optional chunks" do
+      {:ok, :otp29_chunks, base_chunks} = :beam_lib.all_chunks(beam(:otp29_chunks))
+
+      extra_chunks = [
+        {~c"Meta", "meta-payload"},
+        {~c"Recs", "recs-payload"},
+        {~c"DbgB", "dbgb-payload"},
+        {~c"Docs", "docs-payload"},
+        {~c"ExCk", "exck-payload"}
+      ]
+
+      {:ok, synthetic} = :beam_lib.build_module(base_chunks ++ extra_chunks)
+
+      assert {:ok, stripped} = OtpAssetBundle.strip_beam(synthetic)
+      names = chunk_names(stripped)
+
+      for kept <- ~w(Meta Recs DbgB FunT LitT Attr Line) do
+        assert kept in names
+      end
+
+      for dropped <- ~w(Docs ExCk Dbgi CInf LocT) do
+        refute dropped in names
+      end
+
+      {:ok, {:otp29_chunks, payloads}} =
+        :beam_lib.chunks(stripped, [~c"Meta", ~c"Recs", ~c"DbgB"])
+
+      assert payloads == [
+               {~c"Meta", "meta-payload"},
+               {~c"Recs", "recs-payload"},
+               {~c"DbgB", "dbgb-payload"}
+             ]
     end
 
     test "fails the build on a .beam it cannot strip" do
@@ -289,6 +351,16 @@ defmodule MobDev.OtpAssetBundleTest do
     end
   end
 
+  describe "count_files/1" do
+    test "returns an error tuple when find fails" do
+      missing = Path.join(System.tmp_dir!(), "mob_missing_#{System.unique_integer([:positive])}")
+
+      assert {:error, message} = OtpAssetBundle.count_files(missing)
+      assert message =~ "counting the zipped files failed"
+      assert message =~ "find exited"
+    end
+  end
+
   # ── Helpers ────────────────────────────────────────────────────────────
 
   defp write_app(root, name, vsn, props) do
@@ -298,13 +370,38 @@ defmodule MobDev.OtpAssetBundleTest do
     File.write!(Path.join(ebin, "#{name}.app"), :io_lib.format("~p.~n", [term]))
   end
 
-  # A real BEAM with debug info (a Dbgi chunk) and attributes (Attr).
+  # A real BEAM with debug info, attributes, a fun and a literal term.
   defp beam(module) do
     forms = [
       {:attribute, 1, :module, module},
-      {:attribute, 1, :export, [f: 0]},
+      {:attribute, 1, :export, [f: 0, identity_fun: 0, literal: 0]},
       {:attribute, 1, :behaviour, :gen_server},
-      {:function, 1, :f, 0, [{:clause, 1, [], [], [{:atom, 1, :ok}]}]}
+      {:attribute, 1, :mob_test_attribute, :kept},
+      {:function, 1, :f, 0, [{:clause, 1, [], [], [{:atom, 1, :ok}]}]},
+      {:function, 1, :identity_fun, 0,
+       [
+         {:clause, 1, [], [],
+          [
+            {:fun, 1, {:clauses, [{:clause, 1, [{:var, 1, :Value}], [], [{:var, 1, :Value}]}]}}
+          ]}
+       ]},
+      {:function, 1, :literal, 0,
+       [
+         {:clause, 1, [], [],
+          [
+            {:map, 1,
+             [
+               {:map_field_assoc, 1, {:atom, 1, :answer}, {:integer, 1, 42}},
+               {:map_field_assoc, 1, {:atom, 1, :nested},
+                {:tuple, 1,
+                 [
+                   {:atom, 1, :kept},
+                   {:cons, 1, {:integer, 1, 1},
+                    {:cons, 1, {:integer, 1, 2}, {:cons, 1, {:integer, 1, 3}, {nil, 1}}}}
+                 ]}}
+             ]}
+          ]}
+       ]}
     ]
 
     {:ok, ^module, binary} =

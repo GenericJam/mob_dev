@@ -94,7 +94,7 @@ defmodule MobDev.GooglePlay.PlaySetupTest do
     test "with a package: users.create, then grants.create on that package" do
       post = recording_post([{:ok, %{}}, {:ok, %{}}])
 
-      assert :ok =
+      assert {:ok, :created} =
                PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
 
       assert_received {:post, users_url, user}
@@ -111,7 +111,8 @@ defmodule MobDev.GooglePlay.PlaySetupTest do
     test "without a package: users.create with account-level permissions only" do
       post = recording_post([{:ok, %{}}])
 
-      assert :ok = PlaySetup.grant_release_manager("t", "123", @sa, nil, %{post: post})
+      assert {:ok, :created} =
+               PlaySetup.grant_release_manager("t", "123", @sa, nil, %{post: post})
 
       assert_received {:post, _, %{"developerAccountPermissions" => [_ | _]}}
       refute_received {:post, _, _}
@@ -120,7 +121,7 @@ defmodule MobDev.GooglePlay.PlaySetupTest do
     test "an existing user or grant (HTTP 409) counts as success" do
       post = recording_post([{:error, "HTTP 409: exists"}, {:error, "HTTP 409: exists"}])
 
-      assert :ok =
+      assert {:ok, :existing} =
                PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
     end
 
@@ -137,7 +138,15 @@ defmodule MobDev.GooglePlay.PlaySetupTest do
     test "a failed grants.create says the user exists without permissions" do
       post = recording_post([{:ok, %{}}, {:error, "HTTP 404: Package not found"}])
 
-      assert {:error, {:no_app_permissions, "HTTP 404: Package not found"}} =
+      assert {:error, {:no_app_permissions, :created, "HTTP 404: Package not found"}} =
+               PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
+    end
+
+    test "a failed grant reports that users.create found an existing user" do
+      post =
+        recording_post([{:error, "HTTP 409: exists"}, {:error, "HTTP 404: Package not found"}])
+
+      assert {:error, {:no_app_permissions, :existing, "HTTP 404: Package not found"}} =
                PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
     end
   end

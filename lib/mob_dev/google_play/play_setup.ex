@@ -19,13 +19,13 @@ defmodule MobDev.GooglePlay.PlaySetup do
     package.
 
   A user or grant that already exists (HTTP 409) counts as success, so the
-  wizard can be re-run.
+  wizard can be re-run. The result distinguishes whether `users.create`
+  created the developer-account user or found it already present.
 
-  When `users.create` succeeds and `grants.create` fails, the service account
-  is a user of the developer account with no permission at all, and the
-  result says so (`{:error, {:no_app_permissions, reason}}`). A draft app that
-  has never had a bundle uploaded is the likely cause: its grant is named by
-  an app ID instead of a package name, which this API can't look up.
+  When `users.create` succeeds and `grants.create` fails, the result carries
+  that created-versus-existing status with the failure. A draft app that has
+  never had a bundle uploaded is the likely cause: its grant is named by an
+  app ID instead of a package name, which this API can't look up.
 
   ## Prerequisite that cannot be automated
 
@@ -55,6 +55,8 @@ defmodule MobDev.GooglePlay.PlaySetup do
 
   alias MobDev.GooglePlay.HTTP
 
+  @type creation_status :: :created | :existing
+
   @play "https://androidpublisher.googleapis.com/androidpublisher/v3"
 
   @app_permissions ["CAN_MANAGE_TRACK_APKS", "CAN_MANAGE_PUBLIC_APKS", "CAN_MANAGE_DRAFT_APPS"]
@@ -76,12 +78,12 @@ defmodule MobDev.GooglePlay.PlaySetup do
   `io` overrides the HTTP call (`%{post: fun}`, `MobDev.GooglePlay.HTTP.post/3`
   by default), so tests can pin the requests.
 
-  Returns `:ok`, `{:error, reason}` when `users.create` fails, or
-  `{:error, {:no_app_permissions, reason}}` when the user was created but
-  `grants.create` failed.
+  Returns `{:ok, status}`, `{:error, reason}` when `users.create` fails, or
+  `{:error, {:no_app_permissions, status, reason}}` when `users.create`
+  succeeded but `grants.create` failed.
   """
   @spec grant_release_manager(String.t(), String.t(), String.t(), String.t() | nil, map()) ::
-          :ok | {:error, String.t() | {:no_app_permissions, String.t()}}
+          {:ok, creation_status()} | {:error, term()}
   def grant_release_manager(
         token,
         developer_account_id,
@@ -93,7 +95,7 @@ defmodule MobDev.GooglePlay.PlaySetup do
     post = Map.get(io, :post, &HTTP.post/3)
     headers = HTTP.json_headers(token)
 
-    with :ok <-
+    with {:ok, user_status} <-
            create(
              post,
              build_users_url(developer_account_id),
@@ -108,19 +110,19 @@ defmodule MobDev.GooglePlay.PlaySetup do
           build_grant_request(developer_account_id, service_account_email, package_name)
         )
         |> case do
-          :ok -> :ok
-          {:error, reason} -> {:error, {:no_app_permissions, reason}}
+          {:ok, _grant_status} -> {:ok, user_status}
+          {:error, reason} -> {:error, {:no_app_permissions, user_status, reason}}
         end
       else
-        :ok
+        {:ok, user_status}
       end
     end
   end
 
   defp create(post, url, headers, body) do
     case post.(url, headers, Jason.encode!(body)) do
-      {:ok, _} -> :ok
-      {:error, "HTTP 409: " <> _} -> :ok
+      {:ok, _} -> {:ok, :created}
+      {:error, "HTTP 409: " <> _} -> {:ok, :existing}
       {:error, _} = err -> err
     end
   end

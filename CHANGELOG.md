@@ -26,9 +26,9 @@
   937 of them `._*.beam`), `beam_lib:strip_release/1` stopped at the first one
   under a `catch` that ignored the result, and it never walked the app's own
   directory. AppleDouble files are now removed first, every `.beam` goes
-  through `Mix.Release.strip_beam/2` (which keeps `Attr`, as `mix release`
-  does), and a `.beam` that can't be stripped fails the build. erts and lib
-  docs, man pages and `usr/include` are dropped too. On one app: `otp.zip`
+  through an explicit OTP 29 runtime chunk set (including `Attr`), and a
+  `.beam` that can't be stripped fails the build. erts and lib docs, man pages
+  and `usr/include` are dropped too. On one app: `otp.zip`
   40.0 MB → 11.4 MB, AAB 88.1 MB → 59.9 MB.
 - **An Android release ships one exqlite.** The cached runtime's own
   `lib/exqlite-*` (0.36.0) shipped next to the app's, and which one loaded was
@@ -47,9 +47,9 @@
   exist, with permission names outside the API's enums. It now invites the
   service account with the Play Developer API `users.create`, then
   `grants.create` on the app (release to testing tracks, release to
-  production, manage draft apps). When the invitation succeeds and the grant
-  fails, the wizard says the account was added without permissions and how to
-  give them in Play Console. (#165)
+  production, manage draft apps). When the user invitation succeeds or finds
+  an existing user but the grant fails, the wizard says which happened and
+  how to add the app permission in Play Console. (#165)
 
 ## [0.7.34] - 2026-12-01
 

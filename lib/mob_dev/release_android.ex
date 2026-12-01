@@ -82,11 +82,14 @@ defmodule MobDev.ReleaseAndroid do
 
   # ── Staging ──────────────────────────────────────────────────────────────────
 
+  @doc false
   # The staging copy (OTP runtime + app) is removed however this ends:
-  # success, an error from either step, or a raise.
-  defp stage_and_zip(otp_dir, app_name, slim, cfg) do
-    staging =
-      Path.join(System.tmp_dir!(), "mob_android_release_#{:erlang.unique_integer([:positive])}")
+  # success, an error from either step, or a raise. `tmp_dir` is where the
+  # staging copy is made. Public for testing.
+  @spec stage_and_zip(Path.t(), String.t(), boolean(), keyword(), Path.t()) ::
+          {:ok, map()} | {:error, term()}
+  def stage_and_zip(otp_dir, app_name, slim, cfg, tmp_dir \\ System.tmp_dir!()) do
+    staging = Path.join(tmp_dir, "mob_android_release_#{:erlang.unique_integer([:positive])}")
 
     try do
       log("Staging OTP tree + app BEAMs...")
@@ -141,11 +144,14 @@ defmodule MobDev.ReleaseAndroid do
     :ok
   end
 
+  @doc false
   # exqlite BEAMs must live at lib/exqlite-VSN/ebin/ in the OTP root so that
   # :code.lib_dir(:exqlite) resolves correctly. mob_beam.c creates the
   # sqlite3_nif.so symlink at runtime from the APK's nativeLibraryDir.
-  defp add_exqlite!(staging) do
-    case exqlite_ebin!(MobDev.HotPush.runtime_lib_names(), Mix.Project.build_path()) do
+  # Reads exqlite from the current Mix env's build path. Public for testing.
+  @spec add_exqlite!(Path.t(), MapSet.t(String.t())) :: :ok
+  def add_exqlite!(staging, runtime_libs \\ MobDev.HotPush.runtime_lib_names()) do
+    case exqlite_ebin!(runtime_libs, Mix.Project.build_path()) do
       :none ->
         :ok
 
@@ -218,17 +224,23 @@ defmodule MobDev.ReleaseAndroid do
 
   # ── otp.zip ──────────────────────────────────────────────────────────────────
 
+  defp build_zip(staging, slim, cfg),
+    do: build_zip(staging, otp_zip_path(), slim, cfg, MobDev.HotPush.runtime_lib_names())
+
+  @doc false
   # `config :mob_dev, android_strip_extra_prefixes: [...]` in mob.exs: OTP libs
   # this app never starts, dropped on top of OtpAssetBundle's default list.
-  # Explicit, so they are dropped even if the app's closure lists one.
-  defp build_zip(staging, slim, cfg) do
-    zip_path = otp_zip_path()
-    File.mkdir_p!(Path.dirname(zip_path))
+  # Explicit, so they are dropped even if the app's closure lists one. Public
+  # for testing.
+  @spec build_zip(Path.t(), Path.t(), boolean(), keyword(), MapSet.t(String.t())) ::
+          {:ok, map()} | {:error, term()}
+  def build_zip(staging, zip_path, slim, cfg, runtime_libs) do
+    extra_prefixes = strip_extra_prefixes!(cfg[:android_strip_extra_prefixes])
 
     MobDev.OtpAssetBundle.build(staging, zip_path,
       slim: slim,
-      required_apps: MobDev.HotPush.runtime_lib_names(),
-      strip_extra_prefixes: strip_extra_prefixes!(cfg[:android_strip_extra_prefixes])
+      required_apps: runtime_libs,
+      strip_extra_prefixes: extra_prefixes
     )
   end
 
