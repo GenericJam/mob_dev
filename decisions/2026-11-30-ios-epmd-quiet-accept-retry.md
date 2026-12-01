@@ -29,10 +29,10 @@ exit only on the default branch. It applies to any OTP tree with the stock
 block (the cache or `ios_epmd_build_src`), detects its own marker comment to
 stay idempotent, and fails the build if the block has another shape.
 
-At build time, not in the OTP tarball (`scripts/release/patches/`): users
-already have both tarballs cached, and a new tarball would only fix the next
-OTP bump. The sleep bounds the spin to about five wake-ups per second per
-dead listener; it doesn't recreate EPMD's sockets.
+At build time, not in the OTP tarball (`scripts/release/patches/`): patching
+at build time fixes the trees users already have cached, with no new runtime
+hash to publish and download. The sleep bounds the spin to about five
+wake-ups per second per dead listener; it doesn't recreate EPMD's sockets.
 
 ## Consequences
 
@@ -46,5 +46,6 @@ dead listener; it doesn't recreate EPMD's sockets.
 - A future OTP whose `do_accept` changes shape stops the iOS device build with
   "epmd_srv.c patch pattern did not match"; update the pattern in
   `patch_epmd_accept/1` and its fixtures in `native_build_test.exs`.
-- mob also caps `beam_stdout.log` on iOS, so another runaway writer can't fill
-  the phone either.
+- GenericJam/mob#265 caps `beam_stdout.log` on iOS on the mob side, so
+  another runaway writer can't fill the phone either (unreleased when this
+  was written: mob after 0.9.35).

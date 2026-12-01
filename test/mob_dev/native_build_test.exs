@@ -1689,6 +1689,25 @@ defmodule MobDev.NativeBuildTest do
       end
     end
 
+    test "guard_epmd_run_daemon/1 guards the call site, not fooled by the definition's guard" do
+      # Upstream epmd.c already wraps run_daemon's definition in
+      # `#ifndef NO_DAEMON`; reading that as "patched" left the link broken
+      # (MOB-493).
+      src =
+        @run_daemon_call <>
+          "\n#ifndef NO_DAEMON\nstatic void run_daemon(EpmdVars *g)\n{\n}\n#endif\n"
+
+      assert {:patched, out} = NativeBuild.guard_epmd_run_daemon(src)
+
+      assert out =~
+               "    if (g->is_daemon)  {\n#ifndef NO_DAEMON\n\trun_daemon(g);\n#endif\n    } else {\n"
+
+      assert {:already, ^out} = NativeBuild.guard_epmd_run_daemon(out)
+
+      assert {:no_match, "int main(void) {}\n"} =
+               NativeBuild.guard_epmd_run_daemon("int main(void) {}\n")
+    end
+
     test "idempotent: a patched source is left as it is" do
       for src <- [@accept_5c9c69fc, @accept_d199a49a] do
         {:patched, out} = NativeBuild.patch_epmd_accept(src)
