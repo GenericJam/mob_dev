@@ -43,6 +43,16 @@ defmodule MobDev.OtpAssetBundle do
      untrusted_app. The rest aren't reachable.
   3. **Static archives (`.a`)** — already linked into the app's native lib
      at build time. Shipping them inside the runtime tree is pure waste.
+  4. **Build-time files** — `lib/*/{src,include,doc}`,
+     `erts-*/{doc,man,src,include}` and `usr/include`: sources, headers and
+     documentation, read by no running BEAM.
+  5. **macOS AppleDouble files** (`._*`), which mob's OTP tarballs carry next
+     to almost every file. Removed first: a `._*.beam` is not a BEAM.
+  6. **Optional BEAM chunks** — every `.beam` of the tree, the app's flat
+     directory included, is rebuilt with OTP 29's significant chunks plus `Attr`
+     (the device's runtime). `Dbgi`, `Docs`, `ExCk`, `CInf`... go; `Attr`
+     stays (`Module.__info__(:attributes)`, behaviours). A BEAM that cannot
+     be stripped fails the build.
 
   `.so` files inside OTP libs (e.g. `priv/lib/asn1.so`) are KEPT in the zip —
   they're loaded by the BEAM at runtime via `dlopen()`, which works fine from
@@ -73,18 +83,31 @@ defmodule MobDev.OtpAssetBundle do
       `:required_apps`.
     * `:keep_prefixes` — prefixes to KEEP even if in the default strip list.
       Lets a specific app opt back into a stripped lib.
+    * `:tmp_dir` — where the staging copy of the tree is made (default
+      `System.tmp_dir!/0`). It is removed when the build returns or raises.
   """
   @spec build(Path.t(), Path.t(), keyword) ::
           {:ok, map} | {:error, term}
   def build(source_otp_tree, target_zip_path, opts \\ []) do
-    with :ok <- check_source(source_otp_tree),
-         {:ok, staging, kept_required} <- stage_and_strip(source_otp_tree, opts),
-         {:ok, info} <- zip_staging(staging, target_zip_path) do
-      File.rm_rf!(staging)
-      original_kb = du_kb(source_otp_tree)
+    with :ok <- check_source(source_otp_tree) do
+      tmp_dir = Keyword.get_lazy(opts, :tmp_dir, &System.tmp_dir!/0)
+      staging = Path.join(tmp_dir, "mob_otp_zip_#{:erlang.unique_integer([:positive])}")
 
-      {:ok,
-       info |> Map.put(:original_size_kb, original_kb) |> Map.put(:kept_required, kept_required)}
+      # Removed however the build ends: success, an error tuple from any
+      # step, or a raise.
+      try do
+        with {:ok, kept_required} <- stage_and_strip(source_otp_tree, staging, opts),
+             {:ok, info} <- zip_staging(staging, target_zip_path) do
+          original_kb = du_kb(source_otp_tree)
+
+          {:ok,
+           info
+           |> Map.put(:original_size_kb, original_kb)
+           |> Map.put(:kept_required, kept_required)}
+        end
+      after
+        File.rm_rf(staging)
+      end
     end
   end
 
@@ -115,8 +138,7 @@ defmodule MobDev.OtpAssetBundle do
     end
   end
 
-  defp stage_and_strip(source, opts) do
-    staging = Path.join(System.tmp_dir!(), "mob_otp_zip_#{:erlang.unique_integer([:positive])}")
+  defp stage_and_strip(source, staging, opts) do
     File.rm_rf!(staging)
     File.mkdir_p!(staging)
 
@@ -126,58 +148,119 @@ defmodule MobDev.OtpAssetBundle do
         # arbitrary user code at runtime (e.g. an embedded Livebook host doing
         # Mix.install) — we can't know which OTP libs (inets, ssl, xmerl,
         # runtime_tools, …) a user's deps will need, so stripping any is unsafe.
-        if Keyword.get(opts, :slim, true) do
-          {prefixes, kept_required} = compute_strip_set(staging, opts)
-          strip_otp_libs(staging, prefixes)
-          strip_standalone_execs(staging)
-          strip_static_archives(staging)
-          strip_source_and_headers(staging)
-          strip_beam_chunks(staging)
-          {:ok, staging, kept_required}
-        else
-          {:ok, staging, []}
-        end
+        if Keyword.get(opts, :slim, true), do: slim(staging, opts), else: {:ok, []}
 
       {out, _} ->
-        File.rm_rf!(staging)
         {:error, "copy failed: #{out}"}
     end
   end
 
-  # Drop src/ and include/ from every lib. .erl source and .hrl headers
-  # are needed at compile time, not runtime. Saves ~16 MB on a typical
-  # OTP tree. Same logic as iOS release.ex's strip pass.
+  defp slim(staging, opts) do
+    {prefixes, kept_required} = compute_strip_set(staging, opts)
+
+    with :ok <- strip_apple_double(staging),
+         :ok <- strip_otp_libs(staging, prefixes),
+         :ok <- strip_standalone_execs(staging),
+         :ok <- strip_static_archives(staging),
+         :ok <- strip_source_and_headers(staging),
+         :ok <- strip_beam_chunks(staging) do
+      {:ok, kept_required}
+    end
+  end
+
+  # macOS AppleDouble files (`._<name>`, resource forks written by a macOS
+  # `tar` without COPYFILE_DISABLE=1), next to almost every file of mob's OTP
+  # tarballs: 937 `._*.beam` alone. Nothing reads them, and the beam strip
+  # below would take each `._*.beam` for a broken BEAM.
+  defp strip_apple_double(staging) do
+    find_delete(staging, ["-name", "._*", "-exec", "rm", "-rf", "{}", "+"], "AppleDouble files")
+  end
+
+  # `find <staging> <args>` run for its deletions; a failure is an error tuple
+  # naming what was being removed, never a MatchError.
+  defp find_delete(staging, args, what) do
+    case System.cmd("find", [staging | args], stderr_to_stdout: true) do
+      {_, 0} ->
+        :ok
+
+      {out, code} ->
+        {:error, "removing #{what} failed (find exited #{code}): #{String.trim(out)}"}
+    end
+  end
+
+  # Sources, headers and documentation: read at build time, never by a
+  # running BEAM. Same logic as iOS release.ex's strip pass, plus the erts
+  # and lib docs it misses.
+  @build_time_dirs ~w(
+    lib/*/src lib/*/include lib/*/doc
+    erts-*/src erts-*/include erts-*/doc erts-*/man
+    usr/include
+  )
+
   defp strip_source_and_headers(staging) do
-    Path.wildcard(Path.join(staging, "lib/*/src")) |> Enum.each(&File.rm_rf!/1)
-    Path.wildcard(Path.join(staging, "lib/*/include")) |> Enum.each(&File.rm_rf!/1)
+    for pattern <- @build_time_dirs,
+        dir <- Path.wildcard(Path.join(staging, pattern)),
+        do: File.rm_rf!(dir)
+
     :ok
   end
 
-  # Strip optional chunks (Dbgi/Docs/etc.) from every shipped .beam.
-  # Same as `mix release --strip-beams` and the iOS release pass.
-  # Drops ~30% per .beam file. The host's `erl` and the bundled OTP are
-  # the same major version, so beam_lib:strip_release/1 is binary-safe.
-  #
-  # We're tolerant of strip failures: a stage tree from a test fixture
-  # may contain placeholder "fake beam" files that aren't valid BEAMs.
-  # In production those don't exist; the strip succeeds and shrinks
-  # the bundle. In tests, a failed strip just leaves the file untouched
-  # (which is the same behaviour as not running the step at all).
-  defp strip_beam_chunks(staging) do
-    {_, _status} =
-      System.cmd(
-        "erl",
-        [
-          "-noinput",
-          "-boot",
-          "start_clean",
-          "-eval",
-          ~s|catch beam_lib:strip_release("#{staging}"), erlang:halt(0).|
-        ],
-        stderr_to_stdout: true
-      )
+  # OTP 29's significant chunks plus `Attr` (the runtime also understands the
+  # optional `CInf` and `LocT`, which are dropped). Mix.Release.strip_beam/2
+  # cannot express this exact set: its `:keep` option adds to the build host's
+  # `:beam_lib.significant_chunks/0`, which its docs allow to change. A chunk
+  # absent from a module is skipped.
+  @runtime_chunks ~w(Atom AtU8 Attr Code StrT ImpT ExpT FunT LitT Line Type Meta Recs DbgB)
 
-    :ok
+  @doc false
+  @spec runtime_chunks() :: [String.t()]
+  def runtime_chunks, do: @runtime_chunks
+
+  # Strip optional chunks (Dbgi/Docs/ExCk...) from every shipped .beam, the
+  # app's flat `<app>/` directory included, keeping exactly the chunks the
+  # device runtime understands. Drops ~30-60% per .beam. A failure is returned,
+  # never ignored: the old pass ran
+  # `beam_lib:strip_release/1` under `catch`, which stopped at the first
+  # AppleDouble file and left every BEAM unstripped without a word.
+  defp strip_beam_chunks(staging) do
+    failures =
+      staging
+      |> Path.join("**/*.beam")
+      |> Path.wildcard(match_dot: false)
+      |> Enum.flat_map(fn path ->
+        with {:ok, binary} <- File.read(path),
+             {:ok, stripped} <- strip_beam(binary),
+             :ok <- File.write(path, stripped) do
+          []
+        else
+          error -> [{Path.relative_to(path, staging), error}]
+        end
+      end)
+
+    case failures do
+      [] ->
+        :ok
+
+      _ ->
+        {:error,
+         "could not strip #{length(failures)} BEAM file(s), first: " <>
+           inspect(Enum.take(failures, 5))}
+    end
+  end
+
+  @doc false
+  @spec strip_beam(binary(), [String.t()]) ::
+          {:ok, binary()} | {:error, module(), term()}
+  def strip_beam(binary, chunk_names \\ @runtime_chunks) do
+    chunks = Enum.map(chunk_names, &String.to_charlist/1)
+
+    case :beam_lib.chunks(binary, chunks, [:allow_missing_chunks]) do
+      {:ok, {_, present}} ->
+        :beam_lib.build_module(for {name, chunk} <- present, is_binary(chunk), do: {name, chunk})
+
+      {:error, _, _} = error ->
+        error
+    end
   end
 
   # Returns {prefixes to strip, default prefixes kept because the app needs
@@ -201,6 +284,8 @@ defmodule MobDev.OtpAssetBundle do
           File.rm_rf!(Path.join(lib_dir, entry))
         end
 
+        :ok
+
       _ ->
         :ok
     end
@@ -215,12 +300,7 @@ defmodule MobDev.OtpAssetBundle do
   end
 
   defp strip_static_archives(staging) do
-    {_, 0} =
-      System.cmd("find", [staging, "-type", "f", "-name", "*.a", "-delete"],
-        stderr_to_stdout: true
-      )
-
-    :ok
+    find_delete(staging, ["-type", "f", "-name", "*.a", "-delete"], "static archives")
   end
 
   defp zip_staging(staging, target_zip_path) do
@@ -228,20 +308,27 @@ defmodule MobDev.OtpAssetBundle do
     File.mkdir_p!(Path.dirname(target_zip_path))
     File.rm(target_zip_path)
 
-    case System.cmd("zip", ["-9rq", target_zip_path, "."], cd: staging, stderr_to_stdout: true) do
-      {_, 0} ->
-        zipped = count_files(staging)
-        zip_size_kb = div(File.stat!(target_zip_path).size, 1024)
-        {:ok, %{zipped_files: zipped, zip_size_kb: zip_size_kb}}
-
-      {out, code} ->
-        {:error, "zip failed (#{code}): #{out}"}
+    with {_, 0} <-
+           System.cmd("zip", ["-9rq", target_zip_path, "."], cd: staging, stderr_to_stdout: true),
+         {:ok, zipped} <- count_files(staging) do
+      zip_size_kb = div(File.stat!(target_zip_path).size, 1024)
+      {:ok, %{zipped_files: zipped, zip_size_kb: zip_size_kb}}
+    else
+      {:error, _} = error -> error
+      {out, code} -> {:error, "zip failed (#{code}): #{out}"}
     end
   end
 
-  defp count_files(dir) do
-    {out, 0} = System.cmd("find", [dir, "-type", "f"], stderr_to_stdout: true)
-    out |> String.split("\n", trim: true) |> length()
+  @doc false
+  @spec count_files(Path.t()) :: {:ok, non_neg_integer()} | {:error, String.t()}
+  def count_files(dir) do
+    case System.cmd("find", [dir, "-type", "f"], stderr_to_stdout: true) do
+      {out, 0} ->
+        {:ok, out |> String.split("\n", trim: true) |> length()}
+
+      {out, code} ->
+        {:error, "counting the zipped files failed (find exited #{code}): #{String.trim(out)}"}
+    end
   end
 
   defp du_kb(path) do

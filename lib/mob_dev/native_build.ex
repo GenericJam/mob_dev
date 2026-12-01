@@ -1060,25 +1060,29 @@ defmodule MobDev.NativeBuild do
   # is per-cache, not per-device. x86_64 emulator support would require
   # a per-device push (TODO). Apple Silicon Macs run arm64 Android
   # emulators natively, so the arm64-only restriction is rarely felt.
-  defp install_pythonx_otp_lib_android do
-    pythonx_vsn = read_pythonx_version()
+  @doc false
+  @spec install_pythonx_otp_lib_android(Path.t()) :: :ok
+  def install_pythonx_otp_lib_android(
+        otp_dir \\ MobDev.OtpDownloader.android_otp_dir("arm64-v8a")
+      ) do
+    pythonx_ebin = pythonx_ebin()
+    pythonx_vsn = read_pythonx_version(pythonx_ebin)
 
     if pythonx_vsn do
-      otp_dir = MobDev.OtpDownloader.android_otp_dir("arm64-v8a")
       pythonx_lib_dir = Path.join([otp_dir, "lib", "pythonx-#{pythonx_vsn}"])
 
       File.rm_rf!(pythonx_lib_dir)
       File.mkdir_p!(Path.join(pythonx_lib_dir, "ebin"))
       File.mkdir_p!(Path.join(pythonx_lib_dir, "priv"))
 
-      Path.wildcard("_build/dev/lib/pythonx/ebin/*.beam")
+      Path.wildcard(Path.join(pythonx_ebin, "*.beam"))
       |> Enum.each(fn src ->
         cp(src, Path.join([pythonx_lib_dir, "ebin", Path.basename(src)]))
       end)
 
-      if File.exists?("_build/dev/lib/pythonx/ebin/pythonx.app") do
+      if File.exists?(Path.join(pythonx_ebin, "pythonx.app")) do
         cp(
-          "_build/dev/lib/pythonx/ebin/pythonx.app",
+          Path.join(pythonx_ebin, "pythonx.app"),
           Path.join([pythonx_lib_dir, "ebin", "pythonx.app"])
         )
       end
@@ -1093,10 +1097,10 @@ defmodule MobDev.NativeBuild do
     :ok
   end
 
-  defp read_pythonx_version do
+  defp read_pythonx_version(pythonx_ebin) do
     cond do
-      File.exists?("_build/dev/lib/pythonx/ebin/pythonx.app") ->
-        case File.read("_build/dev/lib/pythonx/ebin/pythonx.app") do
+      File.exists?(Path.join(pythonx_ebin, "pythonx.app")) ->
+        case File.read(Path.join(pythonx_ebin, "pythonx.app")) do
           {:ok, content} ->
             case Regex.run(Regex.compile!(~S<{vsn,\s*"([^"]+)"}>), content) do
               [_, vsn] -> vsn
@@ -1111,6 +1115,12 @@ defmodule MobDev.NativeBuild do
         nil
     end
   end
+
+  # pythonx's ebin in the current Mix env's build path: `_build/prod` for a
+  # `MIX_ENV=prod` release, which never compiles into `_build/dev`.
+  @doc false
+  @spec pythonx_ebin() :: Path.t()
+  def pythonx_ebin, do: Path.join([Mix.Project.build_path(), "lib", "pythonx", "ebin"])
 
   # Cross-compiles Pythonx's NIF (deps/pythonx/c_src/{pythonx,python}.cpp)
   # for Android against the NDK and the Chaquopy headers. Output drops
@@ -2138,9 +2148,9 @@ defmodule MobDev.NativeBuild do
   # doesn't blow up.
   @doc false
   @spec install_nx_eigen_otp_lib(String.t(), Path.t()) :: :ok
-  def install_nx_eigen_otp_lib(otp_root, project_root \\ File.cwd!()) do
+  def install_nx_eigen_otp_lib(otp_root, build_path \\ Mix.Project.build_path()) do
     Enum.each([:nx_eigen, :fine], fn app ->
-      stage_empty_priv_otp_lib(otp_root, Atom.to_string(app), project_root)
+      stage_empty_priv_otp_lib(otp_root, Atom.to_string(app), build_path)
     end)
 
     :ok
@@ -2148,13 +2158,14 @@ defmodule MobDev.NativeBuild do
 
   @doc false
   @spec stage_empty_priv_otp_lib(String.t(), String.t(), Path.t()) :: :ok
-  def stage_empty_priv_otp_lib(otp_root, app, project_root \\ File.cwd!()) do
-    # `project_root` defaults to the current working directory, which is what
-    # the production caller (mix mob.deploy --native) wants. Tests can pass
-    # an explicit path so they don't have to wrap calls in File.cd!/2 — that
+  def stage_empty_priv_otp_lib(otp_root, app, build_path \\ Mix.Project.build_path()) do
+    # `build_path` defaults to the current Mix env's build dir: `_build/dev`
+    # for `mix mob.deploy --native`, `_build/prod` for a `MIX_ENV=prod`
+    # `mix mob.release`, which never compiles into `_build/dev`. Tests pass an
+    # explicit path so they don't have to wrap calls in File.cd!/2 — that
     # changes process-wide cwd and races other async tests during parallel
     # compilation (Kernel.ParallelCompiler.require_file picks up wrong paths).
-    ebin = Path.join([project_root, "_build", "dev", "lib", app, "ebin"])
+    ebin = Path.join([build_path, "lib", app, "ebin"])
 
     if File.dir?(ebin) do
       vsn = detect_dep_version(app) || read_app_vsn(Path.join(ebin, "#{app}.app")) || "0.0.0"
@@ -2521,7 +2532,7 @@ defmodule MobDev.NativeBuild do
         vsn
 
       _ ->
-        app_file = "_build/dev/lib/#{name}/ebin/#{name}.app"
+        app_file = Path.join([Mix.Project.build_path(), "lib", name, "ebin", "#{name}.app"])
 
         case File.read(app_file) do
           {:ok, content} ->
@@ -4584,7 +4595,12 @@ defmodule MobDev.NativeBuild do
   # builds of one project installing under different ids, so
   # `xcrun simctl launch <udid> <configured-id>` failed and callers had to
   # guess which id a given build had used.
-  defp bundle_ios_app(binary_path, display_name, cfg, build_dir) do
+  @doc false
+  # The simulator bundle-assembly edge. Public so tests exercise the wiring
+  # from the build step to Info.plist and bundle-resource copying.
+  @spec bundle_ios_app(Path.t(), String.t(), keyword(), Path.t()) ::
+          {:ok, Path.t()} | {:error, String.t()}
+  def bundle_ios_app(binary_path, display_name, cfg, build_dir) do
     bundle_id = ios_bundle_id(cfg)
     app_path = Path.join(build_dir, "#{display_name}.app")
     File.rm_rf!(app_path)
@@ -4921,7 +4937,12 @@ defmodule MobDev.NativeBuild do
   # `# ── Bundle / Code signing / Installing ──` blocks. The binary is read
   # from `ios/zig-out/<app_name>`, as on the simulator.
 
-  defp bundle_ios_device_app(binary_path, otp_root, cfg, build_dir) do
+  @doc false
+  # The physical-device bundle-assembly edge. Public so tests exercise the
+  # wiring from the build step to Info.plist and bundle-resource copying.
+  @spec bundle_ios_device_app(Path.t(), Path.t(), keyword(), Path.t()) ::
+          {:ok, Path.t()} | {:error, String.t()}
+  def bundle_ios_device_app(binary_path, otp_root, cfg, build_dir) do
     app_name = ios_display_name()
     app_module = Mix.Project.config() |> Keyword.fetch!(:app) |> Atom.to_string()
     bundle_id = ios_bundle_id(cfg)

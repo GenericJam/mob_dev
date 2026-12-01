@@ -17,11 +17,14 @@ defmodule MobDev.ReleaseAndroid do
        - App + dep BEAMs (flattened into `{app_name}/`)
        - App `priv/` → `{app_name}/priv/`
        - exqlite BEAMs → `lib/exqlite-{vsn}/ebin/` (OTP lib structure needed
-         for `:code.lib_dir(:exqlite)` to resolve correctly at runtime)
-    4. Run `MobDev.OtpAssetBundle.build/2` — strips unused OTP libs (never
+         for `:code.lib_dir(:exqlite)` to resolve correctly at runtime),
+         after removing the runtime's own `lib/exqlite-*`
+    4. Run `MobDev.OtpAssetBundle.build/3` — strips unused OTP libs (never
        one the app's runtime dependency closure needs, see
-       `MobDev.OtpRequiredApps`) and optional BEAM chunks, then zips the tree
-       to `src/release/assets/otp.zip`.
+       `MobDev.OtpRequiredApps`, plus mob.exs's
+       `android_strip_extra_prefixes`), build-time files, AppleDouble files
+       and optional BEAM chunks, then zips the tree to
+       `src/release/assets/otp.zip`.
     5. Run `./gradlew bundleRelease` — signs the AAB using the keystore
        configured in `android/keystore.properties`.
 
@@ -60,11 +63,7 @@ defmodule MobDev.ReleaseAndroid do
          log("Building native library for #{Enum.join(abis, ", ")}..."),
          {:ok, otp} <- MobDev.NativeBuild.build_android_native(cfg, abis: abis),
          {:ok, otp_arm64} <- release_otp(otp),
-         log("Staging OTP tree + app BEAMs..."),
-         {:ok, staging} <- stage_otp_tree(otp_arm64, app_name),
-         log("Building otp.zip (stripping unused OTP libs)..."),
-         {:ok, info} <- build_zip(staging, slim),
-         _ = File.rm_rf!(staging),
+         {:ok, info} <- stage_and_zip(otp_arm64, app_name, slim, cfg),
          log_kept_required(info.kept_required),
          log(
            "  #{info.zipped_files} files, " <>
@@ -83,10 +82,28 @@ defmodule MobDev.ReleaseAndroid do
 
   # ── Staging ──────────────────────────────────────────────────────────────────
 
-  defp stage_otp_tree(otp_dir, app_name) do
-    staging =
-      Path.join(System.tmp_dir!(), "mob_android_release_#{:erlang.unique_integer([:positive])}")
+  @doc false
+  # The staging copy (OTP runtime + app) is removed however this ends:
+  # success, an error from either step, or a raise. `tmp_dir` is where the
+  # staging copy is made. Public for testing.
+  @spec stage_and_zip(Path.t(), String.t(), boolean(), keyword(), Path.t()) ::
+          {:ok, map()} | {:error, term()}
+  def stage_and_zip(otp_dir, app_name, slim, cfg, tmp_dir \\ System.tmp_dir!()) do
+    staging = Path.join(tmp_dir, "mob_android_release_#{:erlang.unique_integer([:positive])}")
 
+    try do
+      log("Staging OTP tree + app BEAMs...")
+
+      with :ok <- stage_otp_tree(otp_dir, staging, app_name) do
+        log("Building otp.zip (stripping unused OTP libs)...")
+        build_zip(staging, slim, cfg)
+      end
+    after
+      File.rm_rf(staging)
+    end
+  end
+
+  defp stage_otp_tree(otp_dir, staging, app_name) do
     File.rm_rf!(staging)
 
     case System.cmd("cp", ["-R", otp_dir <> "/.", staging], stderr_to_stdout: true) do
@@ -95,7 +112,7 @@ defmodule MobDev.ReleaseAndroid do
         add_app_priv!(staging, app_name)
         add_exqlite!(staging)
 
-        {:ok, staging}
+        :ok
 
       {out, _} ->
         {:error, "Failed to copy OTP tree: #{out}"}
@@ -127,22 +144,70 @@ defmodule MobDev.ReleaseAndroid do
     :ok
   end
 
+  @doc false
   # exqlite BEAMs must live at lib/exqlite-VSN/ebin/ in the OTP root so that
   # :code.lib_dir(:exqlite) resolves correctly. mob_beam.c creates the
   # sqlite3_nif.so symlink at runtime from the APK's nativeLibraryDir.
-  defp add_exqlite!(staging) do
-    with vsn when is_binary(vsn) <- exqlite_version(),
-         [ebin | _] <- Path.wildcard("_build/dev/lib/exqlite/ebin") do
-      lib_dir = Path.join(staging, "lib/exqlite-#{vsn}")
-      File.mkdir_p!(Path.join(lib_dir, "ebin"))
-      File.mkdir_p!(Path.join(lib_dir, "priv"))
+  # Reads exqlite from the current Mix env's build path. Public for testing.
+  @spec add_exqlite!(Path.t(), MapSet.t(String.t())) :: :ok
+  def add_exqlite!(staging, runtime_libs \\ MobDev.HotPush.runtime_lib_names()) do
+    case exqlite_ebin!(runtime_libs, Mix.Project.build_path()) do
+      :none ->
+        :ok
 
-      System.cmd("cp", ["-r", "#{Path.expand(ebin)}/.", Path.join(lib_dir, "ebin")],
-        stderr_to_stdout: true
-      )
-    else
-      _ -> :ok
+      {:ok, vsn, ebin} ->
+        prune_otp_lib!(staging, "exqlite")
+        lib_dir = Path.join(staging, "lib/exqlite-#{vsn}")
+        File.mkdir_p!(Path.join(lib_dir, "ebin"))
+        File.mkdir_p!(Path.join(lib_dir, "priv"))
+
+        System.cmd("cp", ["-r", "#{Path.expand(ebin)}/.", Path.join(lib_dir, "ebin")],
+          stderr_to_stdout: true
+        )
+
+        :ok
     end
+  end
+
+  @doc false
+  # Where the exqlite BEAMs to stage are: `:none` when exqlite is not among
+  # the libs the app ships (a stale mix.lock entry does not count), else its
+  # ebin under the current Mix env's build path. Raises when the app ships
+  # exqlite but it is not compiled there, instead of producing a release
+  # without SQLite (it used to read `_build/dev`, which a `MIX_ENV=prod`
+  # release never compiles). Public for testing.
+  @spec exqlite_ebin!(MapSet.t(String.t()), Path.t()) :: :none | {:ok, String.t(), Path.t()}
+  def exqlite_ebin!(runtime_libs, build_path) do
+    ebin = Path.join([build_path, "lib", "exqlite", "ebin"])
+    app_file = Path.join(ebin, "exqlite.app")
+
+    cond do
+      not MapSet.member?(runtime_libs, "exqlite") ->
+        :none
+
+      vsn = MobDev.AppFile.vsn_from_path(app_file) ->
+        {:ok, vsn, ebin}
+
+      true ->
+        Mix.raise(
+          "exqlite is a runtime dependency but #{app_file} was not found. " <>
+            "Run `mix compile` in this Mix env (MIX_ENV=#{Mix.env()}) before the release."
+        )
+    end
+  end
+
+  @doc false
+  # Removes every `lib/<name>-*` of the staging tree. The cached OTP runtime
+  # carries its own exqlite (0.36.0 when this was written), which shipped next
+  # to the app's: two `lib/exqlite-*` on the code path, and which one loads
+  # left to chance. `mix mob.deploy` prunes the same way on the device
+  # (`prune_other_versions_cmd`). Public for testing.
+  @spec prune_otp_lib!(Path.t(), String.t()) :: :ok
+  def prune_otp_lib!(staging, name) do
+    staging
+    |> Path.join("lib/#{name}-*")
+    |> Path.wildcard()
+    |> Enum.each(&File.rm_rf!/1)
   end
 
   # Same runtime BEAM collection as deployer.collect_beam_dirs/0: app + deps +
@@ -157,17 +222,47 @@ defmodule MobDev.ReleaseAndroid do
     app_dirs ++ eex
   end
 
-  defp exqlite_version, do: MobDev.AppFile.dep_version(:exqlite)
-
   # ── otp.zip ──────────────────────────────────────────────────────────────────
 
-  defp build_zip(staging, slim) do
-    zip_path = otp_zip_path()
-    File.mkdir_p!(Path.dirname(zip_path))
+  defp build_zip(staging, slim, cfg),
+    do: build_zip(staging, otp_zip_path(), slim, cfg, MobDev.HotPush.runtime_lib_names())
+
+  @doc false
+  # `config :mob_dev, android_strip_extra_prefixes: [...]` in mob.exs: OTP libs
+  # this app never starts, dropped on top of OtpAssetBundle's default list.
+  # Explicit, so they are dropped even if the app's closure lists one. Public
+  # for testing.
+  @spec build_zip(Path.t(), Path.t(), boolean(), keyword(), MapSet.t(String.t())) ::
+          {:ok, map()} | {:error, term()}
+  def build_zip(staging, zip_path, slim, cfg, runtime_libs) do
+    extra_prefixes = strip_extra_prefixes!(cfg[:android_strip_extra_prefixes])
 
     MobDev.OtpAssetBundle.build(staging, zip_path,
       slim: slim,
-      required_apps: MobDev.HotPush.runtime_lib_names()
+      required_apps: runtime_libs,
+      strip_extra_prefixes: extra_prefixes
+    )
+  end
+
+  @doc false
+  # mob.exs's `android_strip_extra_prefixes`: a list of OTP application names
+  # (atoms or strings), `[]` when unset. Raises on anything else. Public for
+  # testing.
+  @spec strip_extra_prefixes!(term()) :: [atom() | String.t()]
+  def strip_extra_prefixes!(nil), do: []
+
+  def strip_extra_prefixes!(names) when is_list(names) do
+    if Enum.all?(names, &(is_atom(&1) or is_binary(&1))),
+      do: names,
+      else: bad_strip_extra_prefixes!(names)
+  end
+
+  def strip_extra_prefixes!(other), do: bad_strip_extra_prefixes!(other)
+
+  defp bad_strip_extra_prefixes!(value) do
+    Mix.raise(
+      "mob.exs: android_strip_extra_prefixes must be a list of OTP application names, got: " <>
+        inspect(value)
     )
   end
 

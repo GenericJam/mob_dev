@@ -605,6 +605,9 @@ narrowing functions). Don't make them private:
 - `OtpDownloader.valid_otp_dir?/2`, `ios_device_extras_present?/1`
 - `PythonAppleSupport.valid_dir?/1`, `PythonAndroidSupport.valid_dir?/1`
 - `NativeBuild.narrow_platforms_for_device/2`, `ios_toolchain_available?/0`, `read_sdk_dir/1`, `fallback_entitlements_plist/3`
+- `NativeBuild.bundle_ios_app/4`, `bundle_ios_device_app/4` and
+  `copy_bundle_resources!/1` (the simulator and physical-device bundle-assembly
+  edges, including Info.plist and app resource wiring)
 - `NativeBuild.pythonx_in_project?/1`, `python_apple_support_env/2`
 - `NativeBuild.__prune_plugin_artifacts__/2` (the plugin-removal prune; ledger-tracked per merge concern)
 - `Mix.Tasks.Mob.Doctor.__zig_install_fix__/0`
@@ -723,6 +726,15 @@ narrowing functions). Don't make them private:
   GenericJam/mob#215). The tests pin `do_accept` from both cached runtimes and
   compile and run the patched C. See
   `decisions/2026-11-30-ios-epmd-quiet-accept-retry.md`
+- `MobDev.GooglePlay.SetupWizard.attempt_grant_via_api/5` (the wizard's Play API
+  result handling), `NativeBuild.pythonx_ebin/0` and
+  `install_pythonx_otp_lib_android/1` (the active Mix build path and its
+  Android OTP staging call site)
+- `OtpAssetBundle.runtime_chunks/0`, `strip_beam/2` and `count_files/1` (the
+  Android release BEAM chunk policy, rebuild operation and zip file count)
+- `ReleaseAndroid.stage_and_zip/5`, `add_exqlite!/2` and `build_zip/5` (the
+  Android release staging lifecycle, active-build exqlite copy and configured
+  OTP zip build)
 
 If you make any of these private, every downstream test breaks loudly — but
 you'll lose the ability to evolve the parsers safely.
