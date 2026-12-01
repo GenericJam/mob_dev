@@ -36,6 +36,20 @@
 - **`MobDev.OtpAssetBundle.build/3` cleans up after itself** when a step fails
   or raises, and reports a failed `find` as an error instead of a `MatchError`.
   (`decisions/2026-12-01-android-otp-zip-strip.md`)
+- **`mix mob.setup.google_play` gets through steps 2, 3, 5 and 6.** Step 2
+  listed projects with Cloud Resource Manager v3 `GET /projects`, which needs
+  a parent ("invalid parent name"). It now uses `projects:search`, active
+  projects only. Step 3 polled the placeholder operation
+  (`operations/noop.DONE_OPERATION`) Google returns when the Android Publisher
+  API is already enabled. Step 5 failed with "Service account ... does not
+  exist" right after step 4 created it. It now retries that 404 for about
+  90 s, saying so. Step 6 posted to `/v3/accounts/{id}/grants`, which doesn't
+  exist, with permission names outside the API's enums. It now invites the
+  service account with the Play Developer API `users.create`, then
+  `grants.create` on the app (release to testing tracks, release to
+  production, manage draft apps). When the invitation succeeds and the grant
+  fails, the wizard says the account was added without permissions and how to
+  give them in Play Console. (#165)
 
 ## [0.7.34] - 2026-12-01
 
