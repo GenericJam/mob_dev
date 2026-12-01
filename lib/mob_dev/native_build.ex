@@ -3699,17 +3699,20 @@ defmodule MobDev.NativeBuild do
   # Already-patched is detected at the call site: upstream epmd.c has its
   # own `#ifndef NO_DAEMON` around run_daemon's *definition*, so looking
   # for that string anywhere (as this did before MOB-493) skipped the patch.
-  @epmd_run_daemon_guarded ~r/#ifndef NO_DAEMON\n\s*run_daemon\(g\);/
-  @epmd_run_daemon_unguarded ~r/(    if \(g->is_daemon\)  \{\n)(\trun_daemon\(g\);\n)(    \} else \{\n)/
+  #
+  # Patterns stay strings compiled at run time: `~r//` literals are unsafe on
+  # Elixir 1.19 / OTP 28.0 (AGENTS.md).
+  @epmd_run_daemon_guarded ~S|#ifndef NO_DAEMON\n\s*run_daemon\(g\);|
+  @epmd_run_daemon_unguarded ~S|(    if \(g->is_daemon\)  \{\n)(\trun_daemon\(g\);\n)(    \} else \{\n)|
 
   @doc false
   @spec guard_epmd_run_daemon(String.t()) :: {:already | :patched | :no_match, String.t()}
   def guard_epmd_run_daemon(src) do
-    if Regex.match?(@epmd_run_daemon_guarded, src) do
+    if Regex.match?(Regex.compile!(@epmd_run_daemon_guarded), src) do
       {:already, src}
     else
       case Regex.replace(
-             @epmd_run_daemon_unguarded,
+             Regex.compile!(@epmd_run_daemon_unguarded),
              src,
              "\\1#ifndef NO_DAEMON\n\\2#endif\n\\3",
              global: false
@@ -3732,7 +3735,7 @@ defmodule MobDev.NativeBuild do
   # a 200 ms sleep without logging, and logs only on the fatal path.
   @epmd_accept_marker "Patched by mob_dev (GenericJam/mob#215"
   @epmd_accept_required ~w(EAGAIN ECONNABORTED EINTR)
-  @epmd_accept_block ~r/    if \(msgsock < 0\) \{\n[ \t]*dbg_perror\(g,"error in accept"\);\n[ \t]*switch \(errno\) \{\n((?:[ \t]*case E[A-Z]+:\n)+)[ \t]*return EPMD_FALSE;\n[ \t]*default:\n[ \t]*epmd_cleanup_exit\(g,1\);\n[ \t]*\}\n    \}\n/
+  @epmd_accept_block ~S|    if \(msgsock < 0\) \{\n[ \t]*dbg_perror\(g,"error in accept"\);\n[ \t]*switch \(errno\) \{\n((?:[ \t]*case E[A-Z]+:\n)+)[ \t]*return EPMD_FALSE;\n[ \t]*default:\n[ \t]*epmd_cleanup_exit\(g,1\);\n[ \t]*\}\n    \}\n|
 
   @doc false
   @spec patch_epmd_accept(String.t()) :: {:already | :patched | :no_match, String.t()}
@@ -3741,9 +3744,11 @@ defmodule MobDev.NativeBuild do
       String.contains?(src, @epmd_accept_marker) ->
         {:already, src}
 
-      match = Regex.run(@epmd_accept_block, src) ->
+      match = Regex.run(Regex.compile!(@epmd_accept_block), src) ->
         [block, case_lines] = match
-        listed = Regex.scan(~r/case (E[A-Z]+):/, case_lines, capture: :all_but_first)
+
+        listed =
+          Regex.scan(Regex.compile!("case (E[A-Z]+):"), case_lines, capture: :all_but_first)
 
         transient =
           Enum.uniq(@epmd_accept_required ++ List.flatten(listed)) -- ["EWOULDBLOCK"]

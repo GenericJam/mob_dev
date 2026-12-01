@@ -1643,7 +1643,10 @@ defmodule MobDev.NativeBuildTest do
     end
 
     defp transient_cases(transient) do
-      ~r/case (E[A-Z]+):/ |> Regex.scan(transient, capture: :all_but_first) |> List.flatten()
+      "case (E[A-Z]+):"
+      |> Regex.compile!()
+      |> Regex.scan(transient, capture: :all_but_first)
+      |> List.flatten()
     end
 
     test "otp-5c9c69fc: errno is read first and transient errors return quietly" do
@@ -1660,7 +1663,9 @@ defmodule MobDev.NativeBuildTest do
       refute transient =~ "dbg_perror"
 
       assert fatal =~
-               ~r/errno = accept_errno;\n\s*dbg_perror\(g,"error in accept"\);\n\s*epmd_cleanup_exit\(g,1\);/
+               Regex.compile!(
+                 ~S|errno = accept_errno;\n\s*dbg_perror\(g,"error in accept"\);\n\s*epmd_cleanup_exit\(g,1\);|
+               )
     end
 
     test "otp-d199a49a: keeps the source's EMFILE and ENFILE as transient" do
