@@ -1,5 +1,24 @@
 ## [Unreleased]
 
+### Fixed
+
+- **iOS device dev builds: locking the phone no longer kills the app or
+  fills its storage.** After a screen lock of a few seconds, the in-app
+  EPMD's `accept()` keeps failing with EAGAIN. Stock OTP logs that before
+  looking at `errno`: on the `otp-5c9c69fc` runtime the log call lost
+  `errno` and EPMD exited, taking the app with it; on `otp-d199a49a` it
+  logged every retry, and `Documents/beam_stdout.log` grew at ~15 MB/s until
+  the phone was full. The build now patches EPMD's `do_accept`
+  (`erts/epmd/src/epmd_srv.c`, in the OTP cache or `ios_epmd_build_src`) to
+  read `errno` first, retry EAGAIN/EWOULDBLOCK, ECONNABORTED, EINTR (and
+  EMFILE/ENFILE where OTP lists them) after a 200 ms sleep without logging,
+  and log only before a fatal exit. The build fails, naming the file, if
+  `do_accept` no longer has the shape the patch expects. EPMD's and the
+  node's listeners still don't come back after a lock, so reconnect with
+  `mix mob.connect` (a deploy falls back to restarting the app).
+  (GenericJam/mob#215, MOB-580,
+  `decisions/2026-11-30-ios-epmd-quiet-accept-retry.md`)
+
 ## [0.7.33] - 2026-11-28
 
 ### Added

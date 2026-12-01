@@ -1562,6 +1562,273 @@ defmodule MobDev.NativeBuildTest do
     end
   end
 
+  describe "EPMD accept patch (GenericJam/mob#215, MOB-580)" do
+    # The in-app EPMD of iOS dev builds hits EAGAIN on accept() after a screen
+    # lock. Stock do_accept logs before switching on errno: with
+    # otp-5c9c69fc's dbg_perror (errno not preserved) that exits the app, with
+    # otp-d199a49a's it logs every retry and fills the phone. Both fixtures are
+    # do_accept verbatim from those tarballs' erts/epmd/src/epmd_srv.c.
+    @accept_5c9c69fc """
+    static int do_accept(EpmdVars *g,int listensock)
+    {
+        int msgsock;
+        struct EPMD_SOCKADDR_IN icli_addr; /* workaround for QNX bug - cannot */
+        int icli_addr_len;            /* handle NULL pointers to accept.  */
+
+        icli_addr_len = sizeof(icli_addr);
+
+        msgsock = accept(listensock,(struct sockaddr*) &icli_addr,
+    \t\t     (unsigned int*) &icli_addr_len);
+
+        if (msgsock < 0) {
+            dbg_perror(g,"error in accept");
+            switch (errno) {
+                case EAGAIN:
+                case ECONNABORTED:
+                case EINTR:
+    \t            return EPMD_FALSE;
+                default:
+    \t            epmd_cleanup_exit(g,1);
+            }
+        }
+
+        return conn_open(g,msgsock);
+    }
+    """
+
+    @accept_d199a49a """
+    static int do_accept(EpmdVars *g,int listensock)
+    {
+        int msgsock;
+        struct EPMD_SOCKADDR_IN icli_addr; /* workaround for QNX bug - cannot */
+        int icli_addr_len;            /* handle NULL pointers to accept.  */
+
+        icli_addr_len = sizeof(icli_addr);
+
+        msgsock = accept(listensock,(struct sockaddr*) &icli_addr,
+    \t\t     (unsigned int*) &icli_addr_len);
+
+        if (msgsock < 0) {
+            dbg_perror(g,"error in accept");
+            switch (errno) {
+                case EAGAIN:
+                case ECONNABORTED:
+                case EINTR:
+                case EMFILE:
+                case ENFILE:
+                    return EPMD_FALSE;
+                default:
+                    epmd_cleanup_exit(g,1);
+            }
+        }
+
+        return conn_open(g,msgsock);
+    }
+    """
+
+    @run_daemon_call """
+        if (g->is_daemon)  {
+    \trun_daemon(g);
+        } else {
+    \trun(g);
+        }
+    """
+
+    # The patched do_accept's switch, split at `default:` into what a
+    # transient error runs and what a fatal one runs.
+    defp accept_paths(patched) do
+      [_, switch] = String.split(patched, "switch (accept_errno) {\n")
+      [transient, fatal] = String.split(switch, "default:\n")
+      {transient, fatal}
+    end
+
+    defp transient_cases(transient) do
+      "case (E[A-Z]+):"
+      |> Regex.compile!()
+      |> Regex.scan(transient, capture: :all_but_first)
+      |> List.flatten()
+    end
+
+    test "otp-5c9c69fc: errno is read first and transient errors return quietly" do
+      assert {:patched, out} = NativeBuild.patch_epmd_accept(@accept_5c9c69fc)
+
+      [before_switch, _] = String.split(out, "switch (accept_errno)")
+      refute before_switch =~ "dbg_perror"
+      assert before_switch =~ "int accept_errno = errno;"
+
+      {transient, fatal} = accept_paths(out)
+      assert transient_cases(transient) == ~w(EAGAIN EWOULDBLOCK ECONNABORTED EINTR)
+      assert transient =~ "#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN\n"
+      assert transient =~ "usleep(200000);\n                return EPMD_FALSE;"
+      refute transient =~ "dbg_perror"
+
+      assert fatal =~
+               Regex.compile!(
+                 ~S|errno = accept_errno;\n\s*dbg_perror\(g,"error in accept"\);\n\s*epmd_cleanup_exit\(g,1\);|
+               )
+    end
+
+    test "otp-d199a49a: keeps the source's EMFILE and ENFILE as transient" do
+      assert {:patched, out} = NativeBuild.patch_epmd_accept(@accept_d199a49a)
+      {transient, fatal} = accept_paths(out)
+
+      assert transient_cases(transient) ==
+               ~w(EAGAIN EWOULDBLOCK ECONNABORTED EINTR EMFILE ENFILE)
+
+      refute transient =~ "dbg_perror"
+      assert fatal =~ ~s|dbg_perror(g,"error in accept");|
+    end
+
+    test "only the error block changes" do
+      for src <- [@accept_5c9c69fc, @accept_d199a49a] do
+        {:patched, out} = NativeBuild.patch_epmd_accept(src)
+        [head, _] = String.split(src, "    if (msgsock < 0) {")
+        [_, tail] = String.split(src, "    }\n    }\n", parts: 2)
+        assert String.starts_with?(out, head <> "    if (msgsock < 0) {\n")
+        assert String.ends_with?(out, "    }\n    }\n" <> tail)
+      end
+    end
+
+    test "guard_epmd_run_daemon/1 guards the call site, not fooled by the definition's guard" do
+      # Upstream epmd.c already wraps run_daemon's definition in
+      # `#ifndef NO_DAEMON`; reading that as "patched" left the link broken
+      # (MOB-493).
+      src =
+        @run_daemon_call <>
+          "\n#ifndef NO_DAEMON\nstatic void run_daemon(EpmdVars *g)\n{\n}\n#endif\n"
+
+      assert {:patched, out} = NativeBuild.guard_epmd_run_daemon(src)
+
+      assert out =~
+               "    if (g->is_daemon)  {\n#ifndef NO_DAEMON\n\trun_daemon(g);\n#endif\n    } else {\n"
+
+      assert {:already, ^out} = NativeBuild.guard_epmd_run_daemon(out)
+
+      assert {:no_match, "int main(void) {}\n"} =
+               NativeBuild.guard_epmd_run_daemon("int main(void) {}\n")
+    end
+
+    test "idempotent: a patched source is left as it is" do
+      for src <- [@accept_5c9c69fc, @accept_d199a49a] do
+        {:patched, out} = NativeBuild.patch_epmd_accept(src)
+        assert {:already, ^out} = NativeBuild.patch_epmd_accept(out)
+      end
+    end
+
+    test "no_match when do_accept no longer has the stock shape" do
+      # The reporter's hand fix: dbg_perror already moved to the fatal path.
+      moved =
+        @accept_d199a49a
+        |> String.replace(~s|        dbg_perror(g,"error in accept");\n|, "")
+        |> String.replace(
+          "default:\n",
+          ~s|default:\n                dbg_perror(g,"error in accept");\n|
+        )
+
+      assert {:no_match, ^moved} = NativeBuild.patch_epmd_accept(moved)
+
+      assert {:no_match, "int main(void) {}\n"} =
+               NativeBuild.patch_epmd_accept("int main(void) {}\n")
+    end
+
+    @tag :tmp_dir
+    test "patch_epmd_source/1 patches both files once, and fails loudly on a mismatch", %{
+      tmp_dir: tmp_dir
+    } do
+      src_dir = Path.join(tmp_dir, "erts/epmd/src")
+      File.mkdir_p!(src_dir)
+      epmd_c = Path.join(src_dir, "epmd.c")
+      epmd_srv_c = Path.join(src_dir, "epmd_srv.c")
+      File.write!(epmd_c, @run_daemon_call)
+      File.write!(epmd_srv_c, @accept_5c9c69fc)
+
+      ExUnit.CaptureIO.capture_io(fn -> assert :ok = NativeBuild.patch_epmd_source(tmp_dir) end)
+      patched = {File.read!(epmd_c), File.read!(epmd_srv_c)}
+      assert elem(patched, 0) =~ "#ifndef NO_DAEMON\n\trun_daemon(g);\n#endif\n"
+      assert elem(patched, 1) =~ "switch (accept_errno)"
+
+      assert ExUnit.CaptureIO.capture_io(fn ->
+               assert :ok = NativeBuild.patch_epmd_source(tmp_dir)
+             end) == ""
+
+      assert {File.read!(epmd_c), File.read!(epmd_srv_c)} == patched
+
+      File.write!(epmd_srv_c, "static int do_accept(EpmdVars *g,int listensock) {}\n")
+      assert {:error, msg} = NativeBuild.patch_epmd_source(tmp_dir)
+      assert msg =~ "epmd_srv.c patch pattern did not match"
+    end
+
+    # Compiles do_accept with stubs and runs it on each errno. dbg_perror
+    # zeroes errno the way otp-5c9c69fc's could, so the unpatched source shows
+    # the exit the issue reports.
+    @accept_harness """
+    #include <errno.h>
+    #include <stdio.h>
+    #include <unistd.h>
+    #include <netinet/in.h>
+    #include <sys/socket.h>
+    #define EPMD_FALSE 0
+    #define EPMD_SOCKADDR_IN sockaddr_in
+    #define accept fake_accept
+    typedef struct { int unused; } EpmdVars;
+    static int next_errno, perror_calls, perror_errno, exit_calls;
+    static int fake_accept(int s, struct sockaddr *a, unsigned int *l) {
+        (void)s; (void)a; (void)l; errno = next_errno; return -1;
+    }
+    static void dbg_perror(EpmdVars *g, const char *msg) {
+        (void)g; (void)msg; perror_calls++; perror_errno = errno; errno = 0;
+    }
+    static void epmd_cleanup_exit(EpmdVars *g, int code) { (void)g; (void)code; exit_calls++; }
+    static int conn_open(EpmdVars *g, int fd) { (void)g; (void)fd; return 1; }
+    DO_ACCEPT
+    int main(void) {
+        const char *names[] = {"EAGAIN", "EWOULDBLOCK", "ECONNABORTED", "EINTR", "EBADF"};
+        int codes[] = {EAGAIN, EWOULDBLOCK, ECONNABORTED, EINTR, EBADF};
+        for (int i = 0; i < 5; i++) {
+            EpmdVars g;
+            next_errno = codes[i]; perror_calls = 0; perror_errno = 0; exit_calls = 0;
+            int r = do_accept(&g, 3);
+            printf("%s %d %d %d %d\\n", names[i], r, perror_calls, perror_errno == codes[i], exit_calls);
+        }
+        return 0;
+    }
+    """
+
+    defp run_accept_harness(tmp_dir, do_accept) do
+      c = Path.join(tmp_dir, "accept.c")
+      bin = Path.join(tmp_dir, "accept")
+      File.write!(c, String.replace(@accept_harness, "DO_ACCEPT", do_accept))
+      {out, 0} = System.cmd("cc", ["-Wall", "-Werror", "-o", bin, c], stderr_to_stdout: true)
+      assert out == ""
+      {out, 0} = System.cmd(bin, [])
+
+      for line <- String.split(out, "\n", trim: true), into: %{} do
+        [name | nums] = String.split(line)
+        {name, Enum.map(nums, &String.to_integer/1)}
+      end
+    end
+
+    @tag :tmp_dir
+    test "patched do_accept compiles and behaves: quiet retry, logged exit only when fatal", %{
+      tmp_dir: tmp_dir
+    } do
+      # [return, dbg_perror calls, dbg_perror saw the accept errno, exits].
+      # Unpatched, EAGAIN is logged, errno is lost, and EPMD exits.
+      assert %{"EAGAIN" => [1, 1, 1, 1]} = run_accept_harness(tmp_dir, @accept_5c9c69fc)
+
+      for src <- [@accept_5c9c69fc, @accept_d199a49a] do
+        {:patched, patched} = NativeBuild.patch_epmd_accept(src)
+        results = run_accept_harness(tmp_dir, patched)
+
+        for errno <- ~w(EAGAIN EWOULDBLOCK ECONNABORTED EINTR) do
+          assert results[errno] == [0, 0, 0, 0], "#{errno}: #{inspect(results[errno])}"
+        end
+
+        assert results["EBADF"] == [1, 1, 1, 1]
+      end
+    end
+  end
+
   describe "generate_erl_errno_compat_stub/1" do
     # This shim is load-bearing for iOS device builds — the link will
     # fail with `Undefined symbols: _erl_errno_id_unknown` without it.

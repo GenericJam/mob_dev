@@ -3646,42 +3646,151 @@ defmodule MobDev.NativeBuild do
     :ok
   end
 
-  defp patch_epmd_source(epmd_build_src) do
-    # Stock OTP epmd.c calls `run_daemon(g)` unconditionally inside
-    # `if (g->is_daemon)`. With -DNO_DAEMON the function body is stripped
-    # but the call site still references the symbol, so the link fails
-    # with "Undefined symbols: _run_daemon". Idempotent inline patch wraps
-    # the call in `#ifndef NO_DAEMON` so both halves go away together.
-    #
-    # Already-patched is detected at the call site: upstream epmd.c has its
-    # own `#ifndef NO_DAEMON` around run_daemon's *definition*, so looking
-    # for that string anywhere (as this did before MOB-493) skipped the patch.
-    epmd_c = Path.join([epmd_build_src, "erts/epmd/src/epmd.c"])
-    guarded = Regex.compile!("#ifndef NO_DAEMON\\n\\s*run_daemon\\(g\\);")
+  @doc false
+  # Patches, in place, the EPMD source the iOS device dev build compiles into
+  # the app (the iOS-device OTP cache, or `ios_epmd_build_src`). Each patch is
+  # idempotent; one whose pattern no longer matches fails the build rather
+  # than ship EPMD unpatched. A tree without the file is left to the zig
+  # build to report. Public for testing.
+  @spec patch_epmd_source(Path.t()) :: :ok | {:error, String.t()}
+  def patch_epmd_source(epmd_build_src) do
+    src_dir = Path.join(epmd_build_src, "erts/epmd/src")
 
-    unguarded =
-      Regex.compile!(
-        "(    if \\(g->is_daemon\\)  \\{\\n)(\\trun_daemon\\(g\\);\\n)(    \\} else \\{\\n)"
-      )
-
-    with true <- File.exists?(epmd_c),
-         original = File.read!(epmd_c),
-         false <- Regex.match?(guarded, original) do
-      IO.puts("  patching #{epmd_c} (NO_DAEMON guard around run_daemon call)")
-
-      case Regex.replace(unguarded, original, "\\1#ifndef NO_DAEMON\n\\2#endif\n\\3",
-             global: false
+    with :ok <-
+           patch_epmd_file(
+             Path.join(src_dir, "epmd.c"),
+             "NO_DAEMON guard around run_daemon call",
+             &guard_epmd_run_daemon/1
            ) do
-        ^original ->
-          {:error, "epmd.c patch pattern did not match — manual fix required"}
+      patch_epmd_file(
+        Path.join(src_dir, "epmd_srv.c"),
+        "quiet retry on transient accept errors",
+        &patch_epmd_accept/1
+      )
+    end
+  end
 
-        patched ->
-          File.write!(epmd_c, patched)
+  defp patch_epmd_file(path, what, patch) do
+    if File.exists?(path) do
+      case patch.(File.read!(path)) do
+        {:already, _} ->
           :ok
+
+        {:patched, patched} ->
+          IO.puts("  patching #{path} (#{what})")
+          File.write!(path, patched)
+          :ok
+
+        {:no_match, _} ->
+          {:error,
+           "#{Path.basename(path)} patch pattern did not match (#{what}) — manual fix required: #{path}"}
       end
     else
-      _ -> :ok
+      :ok
     end
+  end
+
+  # Stock OTP epmd.c calls `run_daemon(g)` unconditionally inside
+  # `if (g->is_daemon)`. With -DNO_DAEMON the function body is stripped
+  # but the call site still references the symbol, so the link fails
+  # with "Undefined symbols: _run_daemon". The patch wraps the call in
+  # `#ifndef NO_DAEMON` so both halves go away together.
+  #
+  # Already-patched is detected at the call site: upstream epmd.c has its
+  # own `#ifndef NO_DAEMON` around run_daemon's *definition*, so looking
+  # for that string anywhere (as this did before MOB-493) skipped the patch.
+  #
+  # Patterns stay strings compiled at run time: `~r//` literals are unsafe on
+  # Elixir 1.19 / OTP 28.0 (AGENTS.md).
+  @epmd_run_daemon_guarded ~S|#ifndef NO_DAEMON\n\s*run_daemon\(g\);|
+  @epmd_run_daemon_unguarded ~S|(    if \(g->is_daemon\)  \{\n)(\trun_daemon\(g\);\n)(    \} else \{\n)|
+
+  @doc false
+  @spec guard_epmd_run_daemon(String.t()) :: {:already | :patched | :no_match, String.t()}
+  def guard_epmd_run_daemon(src) do
+    if Regex.match?(Regex.compile!(@epmd_run_daemon_guarded), src) do
+      {:already, src}
+    else
+      case Regex.replace(
+             Regex.compile!(@epmd_run_daemon_unguarded),
+             src,
+             "\\1#ifndef NO_DAEMON\n\\2#endif\n\\3",
+             global: false
+           ) do
+        ^src -> {:no_match, src}
+        patched -> {:patched, patched}
+      end
+    end
+  end
+
+  # GenericJam/mob#215 (MOB-580). After an iOS screen lock, EPMD's listening
+  # socket keeps selecting readable while accept() fails with EAGAIN. Stock
+  # do_accept logs (`dbg_perror`) before it switches on errno. In OTP trees
+  # whose dbg_perror doesn't preserve errno (otp-5c9c69fc) the log call
+  # clobbers it, the switch lands on `default:` and `epmd_cleanup_exit`
+  # takes the whole app down; where it does (otp-d199a49a) the retry loop
+  # logs every spin, ~15 MB/s into Documents/beam_stdout.log, until the
+  # phone is full. The patch reads errno first, retries the source's
+  # transient errors (plus EAGAIN/EWOULDBLOCK, ECONNABORTED and EINTR) after
+  # a 200 ms sleep without logging, and logs only on the fatal path.
+  @epmd_accept_marker "Patched by mob_dev (GenericJam/mob#215"
+  @epmd_accept_required ~w(EAGAIN ECONNABORTED EINTR)
+  @epmd_accept_block ~S|    if \(msgsock < 0\) \{\n[ \t]*dbg_perror\(g,"error in accept"\);\n[ \t]*switch \(errno\) \{\n((?:[ \t]*case E[A-Z]+:\n)+)[ \t]*return EPMD_FALSE;\n[ \t]*default:\n[ \t]*epmd_cleanup_exit\(g,1\);\n[ \t]*\}\n    \}\n|
+
+  @doc false
+  @spec patch_epmd_accept(String.t()) :: {:already | :patched | :no_match, String.t()}
+  def patch_epmd_accept(src) do
+    cond do
+      String.contains?(src, @epmd_accept_marker) ->
+        {:already, src}
+
+      match = Regex.run(Regex.compile!(@epmd_accept_block), src) ->
+        [block, case_lines] = match
+
+        listed =
+          Regex.scan(Regex.compile!("case (E[A-Z]+):"), case_lines, capture: :all_but_first)
+
+        transient =
+          Enum.uniq(@epmd_accept_required ++ List.flatten(listed)) -- ["EWOULDBLOCK"]
+
+        {:patched, String.replace(src, block, epmd_accept_block(transient), global: false)}
+
+      true ->
+        {:no_match, src}
+    end
+  end
+
+  defp epmd_accept_block(transient) do
+    cases =
+      Enum.map_join(transient, fn
+        "EAGAIN" ->
+          "            case EAGAIN:\n" <>
+            "#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN\n" <>
+            "            case EWOULDBLOCK:\n" <>
+            "#endif\n"
+
+        errno_name ->
+          "            case #{errno_name}:\n"
+      end)
+
+    """
+        if (msgsock < 0) {
+            /* #{@epmd_accept_marker}, MOB-580): after an iOS screen
+             * lock the listening socket stays readable while accept() fails
+             * with EAGAIN. Read errno before anything can change it, retry
+             * transient errors quietly after a short sleep, and log only on
+             * the fatal path. */
+            int accept_errno = errno;
+            switch (accept_errno) {
+    #{cases}                usleep(200000);
+                    return EPMD_FALSE;
+                default:
+                    errno = accept_errno;
+                    dbg_perror(g,"error in accept");
+                    epmd_cleanup_exit(g,1);
+            }
+        }
+    """
   end
 
   @doc false

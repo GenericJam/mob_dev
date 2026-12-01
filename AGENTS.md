@@ -21,9 +21,12 @@ modules (`MobDev.Discovery.{Android,IOS}`, `MobDev.NativeBuild`,
 
 The **release tooling** lives at `scripts/release/` — shell scripts for
 cross-compiling OTP for Android arm64/arm32, iOS sim, and iOS device, then
-staging the tarballs and uploading to GitHub Releases. Patches we apply to
-OTP source for iOS-device compatibility live at
-`scripts/release/patches/` (`forker_start` skip, EPMD `NO_DAEMON` guard).
+staging the tarballs and uploading to GitHub Releases. Patches applied to
+OTP source when the tarballs are built live at `scripts/release/patches/`
+(`forker_start` skip, EPMD `NO_DAEMON` guard). The iOS device build also
+patches the cached EPMD source per app, in `NativeBuild.patch_epmd_source/1`
+(the `NO_DAEMON` guard again, for older tarballs, and the quiet accept retry
+of GenericJam/mob#215), so it fixes runtimes users already have.
 See `build_release.md` for the full release walkthrough.
 
 ## Worktrees
@@ -712,6 +715,13 @@ narrowing functions). Don't make them private:
   `parse_callback_request/2`, `token_request_body/5` and `sign_in/6` (the
   Google sign-in's loopback listener, `state` check and PKCE verifier; MOB-555).
   See `decisions/2026-11-27-google-oauth-loopback-state-pkce.md`
+- `NativeBuild.patch_epmd_source/1`, `guard_epmd_run_daemon/1` and
+  `patch_epmd_accept/1` (the in-place EPMD source patches of iOS device dev
+  builds: the `NO_DAEMON` guard, and the quiet retry on transient accept
+  errors that keeps a screen lock from killing the app or filling the phone,
+  GenericJam/mob#215). The tests pin `do_accept` from both cached runtimes and
+  compile and run the patched C. See
+  `decisions/2026-11-30-ios-epmd-quiet-accept-retry.md`
 
 If you make any of these private, every downstream test breaks loudly — but
 you'll lose the ability to evolve the parsers safely.
