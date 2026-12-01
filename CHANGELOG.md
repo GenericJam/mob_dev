@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.7.34] - 2026-11-30
+
 ### Fixed
 
 - **iOS device dev builds: locking the phone no longer kills the app or
