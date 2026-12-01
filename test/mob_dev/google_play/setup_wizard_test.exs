@@ -77,7 +77,7 @@ defmodule MobDev.GooglePlay.SetupWizardTest do
 
   describe "grant request body" do
     test "account-level user request is valid JSON with required fields" do
-      req = PlaySetup.build_user_request("sa@proj.iam.gserviceaccount.com", nil)
+      req = PlaySetup.build_user_request("123", "sa@proj.iam.gserviceaccount.com", nil)
       decoded = req |> Jason.encode!() |> Jason.decode!()
 
       assert decoded["email"] == "sa@proj.iam.gserviceaccount.com"
@@ -85,7 +85,9 @@ defmodule MobDev.GooglePlay.SetupWizardTest do
     end
 
     test "app-level grant request is valid JSON with required fields" do
-      req = PlaySetup.build_grant_request("com.example.app")
+      req =
+        PlaySetup.build_grant_request("123", "sa@proj.iam.gserviceaccount.com", "com.example.app")
+
       decoded = req |> Jason.encode!() |> Jason.decode!()
 
       assert decoded["packageName"] == "com.example.app"

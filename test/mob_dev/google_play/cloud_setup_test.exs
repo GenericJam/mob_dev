@@ -80,7 +80,7 @@ defmodule MobDev.GooglePlay.CloudSetupTest do
     # `mix mob.setup.google_play` with "invalid parent name".
     test "searches all accessible projects with Cloud Resource Manager v3" do
       assert CloudSetup.build_list_projects_url() ==
-               "https://cloudresourcemanager.googleapis.com/v3/projects:search?pageSize=100"
+               "https://cloudresourcemanager.googleapis.com/v3/projects:search?query=state%3AACTIVE&pageSize=100"
     end
   end
 
@@ -158,6 +158,163 @@ defmodule MobDev.GooglePlay.CloudSetupTest do
 
       expected_dir = Path.expand("~/.google_play")
       assert Path.dirname(path) == expected_dir
+    end
+  end
+
+  # ── The requests each step makes, in order ───────────────────────────────────
+
+  # An io map whose calls are sent to the test process; `get`/`post` answer
+  # from the given replies, in order.
+  defp recording_io(posts, gets \\ []) do
+    test_pid = self()
+    {:ok, agent} = Agent.start_link(fn -> %{post: posts, get: gets} end)
+
+    reply = fn kind ->
+      Agent.get_and_update(agent, fn state ->
+        [r | rest] = Map.fetch!(state, kind)
+        {r, Map.put(state, kind, rest)}
+      end)
+    end
+
+    %{
+      get: fn url, _headers ->
+        send(test_pid, {:get, url})
+        reply.(:get)
+      end,
+      post: fn url, _headers, _body ->
+        send(test_pid, {:post, url})
+        reply.(:post)
+      end,
+      sleep: fn ms -> send(test_pid, {:sleep, ms}) end,
+      info: fn msg -> send(test_pid, {:info, msg}) end,
+      save_key: fn b64, filename ->
+        send(test_pid, {:save_key, b64, filename})
+        {:ok, "/keys/#{filename}.json"}
+      end
+    }
+  end
+
+  defp drain_mailbox(acc \\ []) do
+    receive do
+      msg -> drain_mailbox([msg | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  describe "list_projects/2" do
+    test "GETs the search URL" do
+      io = recording_io([], [{:ok, %{"projects" => [%{"projectId" => "p"}]}}])
+
+      assert {:ok, [%{"projectId" => "p"}]} = CloudSetup.list_projects("t", io)
+      assert_received {:get, url}
+      assert url == CloudSetup.build_list_projects_url()
+    end
+
+    test "follows nextPageToken until the last page" do
+      io =
+        recording_io([], [
+          {:ok, %{"projects" => [%{"projectId" => "a"}], "nextPageToken" => "tok"}},
+          {:ok, %{"projects" => [%{"projectId" => "b"}]}}
+        ])
+
+      assert {:ok, [%{"projectId" => "a"}, %{"projectId" => "b"}]} =
+               CloudSetup.list_projects("t", io)
+
+      assert [{:get, first}, {:get, second}] = drain_mailbox()
+      assert first == CloudSetup.build_list_projects_url()
+      assert second == CloudSetup.build_list_projects_url("tok")
+      assert second =~ "pageToken=tok"
+    end
+  end
+
+  describe "create_service_account/4" do
+    test "an existing account (HTTP 409) gives its derived email" do
+      io = recording_io([{:error, "HTTP 409: already exists"}])
+
+      assert {:ok, "play-publisher@my-proj.iam.gserviceaccount.com"} =
+               CloudSetup.create_service_account("t", "my-proj", "Mob Play Publisher", io)
+
+      assert_received {:post, "https://iam.googleapis.com/v1/projects/my-proj/serviceAccounts"}
+    end
+  end
+
+  describe "enable_publisher_api/3" do
+    test "an already enabled API returns :ok without polling the placeholder operation" do
+      # Regression (step 3): the placeholder name was polled and Google answered
+      # HTTP 400 "Invalid operation id".
+      io =
+        recording_io([{:ok, %{"name" => "operations/noop.DONE_OPERATION", "done" => true}}])
+
+      assert :ok = CloudSetup.enable_publisher_api("t", "my-proj", io)
+      assert_received {:post, url}
+      assert url == CloudSetup.build_enable_api_url("my-proj", "androidpublisher.googleapis.com")
+      refute_received {:get, _}
+    end
+
+    test "polls a running operation until it is done" do
+      io =
+        recording_io(
+          [{:ok, %{"name" => "operations/acf.123"}}],
+          [{:ok, %{"done" => false}}, {:ok, %{"done" => true}}]
+        )
+
+      assert :ok = CloudSetup.enable_publisher_api("t", "my-proj", io)
+      assert_received {:get, "https://serviceusage.googleapis.com/v1/operations/acf.123"}
+      assert_received {:sleep, _}
+      assert_received {:get, "https://serviceusage.googleapis.com/v1/operations/acf.123"}
+    end
+  end
+
+  describe "create_and_save_key/5" do
+    @sa "play-publisher@my-proj.iam.gserviceaccount.com"
+
+    test "retries a 404 while the account propagates, saying so, then saves the key" do
+      # Regression (step 5): a key requested right after the account was
+      # created failed with "Service account ... does not exist".
+      not_yet = {:error, "HTTP 404: Service account #{@sa} does not exist."}
+      io = recording_io([not_yet, not_yet, {:ok, %{"privateKeyData" => "a2V5"}}])
+
+      assert {:ok, "/keys/play.json"} =
+               CloudSetup.create_and_save_key("t", "my-proj", @sa, "play", io)
+
+      # The whole sequence, in order: the line comes before each wait.
+      assert [
+               {:post, url},
+               {:info, info1},
+               {:sleep, 2_000},
+               {:post, url},
+               {:info, info2},
+               {:sleep, 4_000},
+               {:post, url},
+               {:save_key, "a2V5", "play"}
+             ] = drain_mailbox()
+
+      assert url =~ "/projects/my-proj/serviceAccounts/#{@sa}/keys"
+      assert info1 =~ "retrying in 2 s"
+      assert info2 =~ "retrying in 4 s"
+    end
+
+    test "does not retry another error" do
+      io = recording_io([{:error, "HTTP 403: Permission denied"}])
+
+      assert {:error, "HTTP 403: Permission denied"} =
+               CloudSetup.create_and_save_key("t", "my-proj", @sa, "play", io)
+
+      assert_received {:post, _}
+      refute_received {:post, _}
+      refute_received {:sleep, _}
+    end
+
+    test "gives up after the last delay" do
+      not_yet = {:error, "HTTP 404: Service account #{@sa} does not exist."}
+      io = recording_io(List.duplicate(not_yet, 7))
+
+      assert {:error, "HTTP 404: " <> _} =
+               CloudSetup.create_and_save_key("t", "my-proj", @sa, "play", io)
+
+      for _ <- 1..7, do: assert_received({:post, _})
+      refute_received {:post, _}
     end
   end
 end

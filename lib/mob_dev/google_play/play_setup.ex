@@ -21,6 +21,12 @@ defmodule MobDev.GooglePlay.PlaySetup do
   A user or grant that already exists (HTTP 409) counts as success, so the
   wizard can be re-run.
 
+  When `users.create` succeeds and `grants.create` fails, the service account
+  is a user of the developer account with no permission at all, and the
+  result says so (`{:error, {:no_app_permissions, reason}}`). A draft app that
+  has never had a bundle uploaded is the likely cause: its grant is named by
+  an app ID instead of a package name, which this API can't look up.
+
   ## Prerequisite that cannot be automated
 
   Before these calls will work, you must manually link your Google Cloud project
@@ -67,39 +73,52 @@ defmodule MobDev.GooglePlay.PlaySetup do
   `package_name` — optional; if provided, grants app-level access only.
                    Omit (or pass `nil`) for account-level access.
 
-  Returns `:ok` or `{:error, reason}`.
+  `io` overrides the HTTP call (`%{post: fun}`, `MobDev.GooglePlay.HTTP.post/3`
+  by default), so tests can pin the requests.
+
+  Returns `:ok`, `{:error, reason}` when `users.create` fails, or
+  `{:error, {:no_app_permissions, reason}}` when the user was created but
+  `grants.create` failed.
   """
-  @spec grant_release_manager(String.t(), String.t(), String.t(), String.t() | nil) ::
-          :ok | {:error, String.t()}
+  @spec grant_release_manager(String.t(), String.t(), String.t(), String.t() | nil, map()) ::
+          :ok | {:error, String.t() | {:no_app_permissions, String.t()}}
   def grant_release_manager(
         token,
         developer_account_id,
         service_account_email,
-        package_name \\ nil
+        package_name \\ nil,
+        io \\ %{}
       ) do
     HTTP.ensure_started!()
+    post = Map.get(io, :post, &HTTP.post/3)
     headers = HTTP.json_headers(token)
 
     with :ok <-
            create(
+             post,
              build_users_url(developer_account_id),
              headers,
-             build_user_request(service_account_email, package_name)
+             build_user_request(developer_account_id, service_account_email, package_name)
            ) do
       if package_name do
-        create(
+        post
+        |> create(
           build_grants_url(developer_account_id, service_account_email),
           headers,
-          build_grant_request(package_name)
+          build_grant_request(developer_account_id, service_account_email, package_name)
         )
+        |> case do
+          :ok -> :ok
+          {:error, reason} -> {:error, {:no_app_permissions, reason}}
+        end
       else
         :ok
       end
     end
   end
 
-  defp create(url, headers, body) do
-    case HTTP.post(url, headers, Jason.encode!(body)) do
+  defp create(post, url, headers, body) do
+    case post.(url, headers, Jason.encode!(body)) do
       {:ok, _} -> :ok
       {:error, "HTTP 409: " <> _} -> :ok
       {:error, _} = err -> err
@@ -133,31 +152,45 @@ defmodule MobDev.GooglePlay.PlaySetup do
 
   With no package name, the user gets the release permissions on the whole
   developer account. With a package name, the user is created with no
-  account-level permission, and `build_grant_request/1` scopes them to the app.
+  account-level permission, and `build_grant_request/3` scopes them to the app.
+  `name` is the resource name the reference marks as required,
+  `developers/{developer}/users/{email}`.
 
   Pure function — useful for testing without making HTTP calls.
   """
-  @spec build_user_request(String.t(), String.t() | nil) :: map()
-  def build_user_request(service_account_email, nil) do
-    %{
-      "email" => service_account_email,
-      "developerAccountPermissions" => @developer_permissions
-    }
+  @spec build_user_request(String.t(), String.t(), String.t() | nil) :: map()
+  def build_user_request(developer_account_id, service_account_email, nil) do
+    developer_account_id
+    |> build_user_request(service_account_email, "")
+    |> Map.put("developerAccountPermissions", @developer_permissions)
   end
 
-  def build_user_request(service_account_email, _package_name) do
-    %{"email" => service_account_email}
+  def build_user_request(developer_account_id, service_account_email, _package_name) do
+    %{
+      "name" => user_name(developer_account_id, service_account_email),
+      "email" => service_account_email
+    }
   end
 
   @doc """
   Builds the `grants.create` request body (a `Grant` resource) for one app.
+  `name` is the resource name the reference marks as required,
+  `developers/{developer}/users/{email}/grants/{package_name}`.
 
   Pure function — useful for testing without making HTTP calls.
   """
-  @spec build_grant_request(String.t()) :: map()
-  def build_grant_request(package_name) do
-    %{"packageName" => package_name, "appLevelPermissions" => @app_permissions}
+  @spec build_grant_request(String.t(), String.t(), String.t()) :: map()
+  def build_grant_request(developer_account_id, service_account_email, package_name) do
+    %{
+      "name" =>
+        "#{user_name(developer_account_id, service_account_email)}/grants/#{package_name}",
+      "packageName" => package_name,
+      "appLevelPermissions" => @app_permissions
+    }
   end
+
+  defp user_name(developer_account_id, email),
+    do: "developers/#{developer_account_id}/users/#{email}"
 
   @doc """
   Returns the release permissions granted, at `:app` or `:developer` level.

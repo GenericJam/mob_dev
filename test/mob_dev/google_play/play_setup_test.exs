@@ -48,28 +48,97 @@ defmodule MobDev.GooglePlay.PlaySetupTest do
 
   # ── Request bodies ───────────────────────────────────────────────────────────
 
-  describe "build_user_request/2 — account-level (nil package)" do
+  @sa "sa@proj.iam.gserviceaccount.com"
+
+  describe "build_user_request/3 — account-level (nil package)" do
     test "names the service account and grants account-wide release permissions" do
-      assert PlaySetup.build_user_request("sa@proj.iam.gserviceaccount.com", nil) == %{
-               "email" => "sa@proj.iam.gserviceaccount.com",
+      assert PlaySetup.build_user_request("123", @sa, nil) == %{
+               "name" => "developers/123/users/#{@sa}",
+               "email" => @sa,
                "developerAccountPermissions" => PlaySetup.release_manager_permissions(:developer)
              }
     end
   end
 
-  describe "build_user_request/2 — app-level (with package)" do
+  describe "build_user_request/3 — app-level (with package)" do
     test "creates the user with no account-level permission" do
-      assert PlaySetup.build_user_request("sa@proj.iam.gserviceaccount.com", "com.example.app") ==
-               %{"email" => "sa@proj.iam.gserviceaccount.com"}
+      assert PlaySetup.build_user_request("123", @sa, "com.example.app") ==
+               %{"name" => "developers/123/users/#{@sa}", "email" => @sa}
     end
   end
 
-  describe "build_grant_request/1" do
+  describe "build_grant_request/3" do
     test "grants the release permissions on the package" do
-      assert PlaySetup.build_grant_request("com.example.app") == %{
+      assert PlaySetup.build_grant_request("123", @sa, "com.example.app") == %{
+               "name" => "developers/123/users/#{@sa}/grants/com.example.app",
                "packageName" => "com.example.app",
                "appLevelPermissions" => PlaySetup.release_manager_permissions(:app)
              }
+    end
+  end
+
+  # ── grant_release_manager/5: the requests, in order ─────────────────────────
+
+  describe "grant_release_manager/5" do
+    # Records every POST and answers from `replies`, in order.
+    defp recording_post(replies) do
+      test_pid = self()
+      {:ok, agent} = Agent.start_link(fn -> replies end)
+
+      fn url, _headers, body ->
+        send(test_pid, {:post, url, Jason.decode!(body)})
+        Agent.get_and_update(agent, fn [reply | rest] -> {reply, rest} end)
+      end
+    end
+
+    test "with a package: users.create, then grants.create on that package" do
+      post = recording_post([{:ok, %{}}, {:ok, %{}}])
+
+      assert :ok =
+               PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
+
+      assert_received {:post, users_url, user}
+      assert users_url == PlaySetup.build_users_url("123")
+      assert user == PlaySetup.build_user_request("123", @sa, "com.example.app")
+
+      assert_received {:post, grants_url, grant}
+      assert grants_url == PlaySetup.build_grants_url("123", @sa)
+      assert grant == PlaySetup.build_grant_request("123", @sa, "com.example.app")
+
+      refute_received {:post, _, _}
+    end
+
+    test "without a package: users.create with account-level permissions only" do
+      post = recording_post([{:ok, %{}}])
+
+      assert :ok = PlaySetup.grant_release_manager("t", "123", @sa, nil, %{post: post})
+
+      assert_received {:post, _, %{"developerAccountPermissions" => [_ | _]}}
+      refute_received {:post, _, _}
+    end
+
+    test "an existing user or grant (HTTP 409) counts as success" do
+      post = recording_post([{:error, "HTTP 409: exists"}, {:error, "HTTP 409: exists"}])
+
+      assert :ok =
+               PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
+    end
+
+    test "a failed users.create stops before grants.create" do
+      post = recording_post([{:error, "HTTP 500: Internal error"}])
+
+      assert {:error, "HTTP 500: Internal error"} =
+               PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
+
+      assert_received {:post, _, _}
+      refute_received {:post, _, _}
+    end
+
+    test "a failed grants.create says the user exists without permissions" do
+      post = recording_post([{:ok, %{}}, {:error, "HTTP 404: Package not found"}])
+
+      assert {:error, {:no_app_permissions, "HTTP 404: Package not found"}} =
+               PlaySetup.grant_release_manager("t", "123", @sa, "com.example.app", %{post: post})
     end
   end
 

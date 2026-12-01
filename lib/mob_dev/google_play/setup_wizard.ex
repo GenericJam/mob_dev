@@ -449,11 +449,16 @@ defmodule MobDev.GooglePlay.SetupWizard do
       print_manual_grant_instructions(shell, sa_email)
       :ok
     else
-      shell.info("  Granting Release Manager access via Play API...")
+      shell.info("  Granting release access via the Play Developer API...")
 
       case PlaySetup.grant_release_manager(token, account_id, sa_email, package_name) do
         :ok ->
-          shell.info(green() <> "  ✓ Release Manager access granted" <> reset())
+          shell.info(green() <> "  ✓ Release access granted" <> reset())
+          :ok
+
+        {:error, {:no_app_permissions, reason}} ->
+          shell.info(yellow() <> "  ! App permission grant failed: #{reason}" <> reset())
+          print_no_app_permissions_instructions(shell, sa_email, package_name)
           :ok
 
         {:error, reason} ->
@@ -463,6 +468,24 @@ defmodule MobDev.GooglePlay.SetupWizard do
           :ok
       end
     end
+  end
+
+  # users.create succeeded, grants.create did not: the service account is a
+  # user of the developer account with no permission at all, so "Invite new
+  # users" would find it already there.
+  defp print_no_app_permissions_instructions(shell, sa_email, package_name) do
+    shell.info("  #{sa_email} was added to your developer account, but with no")
+    shell.info("  permission yet. Give it one in Play Console:")
+    shell.info("")
+    shell.info("    Play Console → Users and permissions → #{sa_email}")
+    shell.info("    App permissions → Add app → #{package_name}")
+    shell.info("    Release to testing tracks, Release to production, Manage draft apps → Apply")
+    shell.info("")
+    shell.info("  If the app has never had a bundle uploaded, the API can't name it yet:")
+
+    shell.info(
+      "  upload a first AAB from Play Console, then grant as above or re-run this wizard."
+    )
   end
 
   defp print_manual_grant_instructions(shell, sa_email) do
@@ -477,7 +500,7 @@ defmodule MobDev.GooglePlay.SetupWizard do
     shell.info("    Email: #{sa_email}")
     shell.info("    Role: Release manager → Apply → Invite user")
     shell.info("")
-    shell.info("  Both parts are required. Service accounts auto-accept invitations.")
+    shell.info("  Either part sends the same invitation. Service accounts auto-accept it.")
   end
 
   defp step_print_config(shell, package_name, key_path, dry?) do
@@ -527,7 +550,15 @@ defmodule MobDev.GooglePlay.SetupWizard do
     shell.info("The Android package name is your applicationId (e.g. com.example.myapp).")
     shell.info("Find it in android/app/build.gradle under defaultConfig.applicationId.")
     shell.info("")
-    String.trim(shell.prompt("Package name (applicationId): "))
+
+    case String.trim(shell.prompt("Package name (applicationId): ")) do
+      "" ->
+        shell.info("A package name is required.")
+        prompt_package_name(shell, false)
+
+      package_name ->
+        package_name
+    end
   end
 
   defp default_key_filename(package_name) do
