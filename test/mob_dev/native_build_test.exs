@@ -2214,17 +2214,19 @@ defmodule MobDev.NativeBuildTest do
       {:ok, tmp: tmp}
     end
 
-    test "no-op when neither dep ebin exists in _build/dev/lib/", %{tmp: otp_root} do
+    test "no-op when neither dep ebin exists in the build path", %{tmp: otp_root} do
       # No _build dir at all — should silently no-op (the function isn't
       # required to fail when a project just doesn't have the deps).
-      assert :ok = NativeBuild.install_nx_eigen_otp_lib(otp_root)
+      assert :ok =
+               NativeBuild.install_nx_eigen_otp_lib(otp_root, Path.join(otp_root, "_build/dev"))
+
       refute File.dir?(Path.join([otp_root, "lib"]))
     end
 
     test "stages a single dep into <otp_root>/lib/<app>-<vsn>/{ebin,priv}", %{tmp: otp_root} do
       project = setup_project_with_dep("nx_eigen", "1.2.3")
 
-      NativeBuild.stage_empty_priv_otp_lib(otp_root, "nx_eigen", project)
+      NativeBuild.stage_empty_priv_otp_lib(otp_root, "nx_eigen", dev_build(project))
 
       lib_dir = Path.join([otp_root, "lib", "nx_eigen-1.2.3"])
       assert File.dir?(lib_dir)
@@ -2245,12 +2247,26 @@ defmodule MobDev.NativeBuildTest do
     } do
       project = setup_project_with_dep("nx_eigen", "1.2.3")
 
-      NativeBuild.stage_empty_priv_otp_lib(otp_root, "nx_eigen", project)
-      NativeBuild.stage_empty_priv_otp_lib(otp_root, "nx_eigen", project)
+      NativeBuild.stage_empty_priv_otp_lib(otp_root, "nx_eigen", dev_build(project))
+      NativeBuild.stage_empty_priv_otp_lib(otp_root, "nx_eigen", dev_build(project))
 
       # Still exactly one lib dir; ebin still has the same contents.
       lib_dirs = File.ls!(Path.join(otp_root, "lib"))
       assert lib_dirs == ["nx_eigen-1.2.3"]
+    end
+
+    test "reads the given build path, not _build/dev (MIX_ENV=prod release)", %{tmp: otp_root} do
+      project = setup_project_with_dep("nx_eigen", "1.2.3")
+      prod_ebin = Path.join([project, "_build", "prod", "lib", "nx_eigen", "ebin"])
+      File.mkdir_p!(prod_ebin)
+      File.cp_r!(Path.join([dev_build(project), "lib", "nx_eigen", "ebin"]), prod_ebin)
+      File.rm_rf!(dev_build(project))
+
+      NativeBuild.install_nx_eigen_otp_lib(otp_root, Path.join([project, "_build", "prod"]))
+
+      assert File.exists?(
+               Path.join([otp_root, "lib", "nx_eigen-1.2.3", "ebin", "Elixir.NxEigen.NIF.beam"])
+             )
     end
 
     test "install_nx_eigen_otp_lib stages BOTH nx_eigen + fine", %{tmp: otp_root} do
@@ -2260,7 +2276,7 @@ defmodule MobDev.NativeBuildTest do
       project = setup_project_with_dep("nx_eigen", "1.2.3")
       _ = setup_dep_in_project(project, "fine", "0.5.0")
 
-      NativeBuild.install_nx_eigen_otp_lib(otp_root, project)
+      NativeBuild.install_nx_eigen_otp_lib(otp_root, dev_build(project))
 
       lib_dirs = Enum.sort(File.ls!(Path.join(otp_root, "lib")))
       assert lib_dirs == ["fine-0.5.0", "nx_eigen-1.2.3"]
@@ -2275,6 +2291,8 @@ defmodule MobDev.NativeBuildTest do
       setup_dep_in_project(tmp, app, vsn)
       tmp
     end
+
+    defp dev_build(project), do: Path.join([project, "_build", "dev"])
 
     defp setup_dep_in_project(project, app, vsn) do
       ebin = Path.join([project, "_build", "dev", "lib", app, "ebin"])

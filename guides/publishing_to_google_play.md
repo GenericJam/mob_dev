@@ -434,18 +434,41 @@ Builds everything needed for a signed release AAB:
 2. Downloads the Android OTP runtime from the Mob release cache if not
    already present
 3. Stages a temp tree: OTP runtime + app BEAMs (all runtime deps,
-   flattened) + `priv/` + exqlite BEAMs in the OTP lib structure
-4. Runs `MobDev.OtpAssetBundle.build/2`:
-   - Strips unused OTP libs (megaco, runtime_tools, wx, observer, etc.)
+   flattened) + `priv/` + exqlite BEAMs in the OTP lib structure (the
+   runtime's own `lib/exqlite-*` is removed first, so one exqlite is on the
+   code path)
+4. Runs `MobDev.OtpAssetBundle.build/3`:
+   - Removes macOS AppleDouble files (`._*`) carried by the OTP tarballs
+   - Strips unused OTP libs (megaco, runtime_tools, wx, observer, etc.),
+     plus any listed in `android_strip_extra_prefixes` (see below)
    - Strips standalone executables from `erts-*/bin/` (the ones Mob
      actually needs — `erl_child_setup`, `inet_gethost`, `epmd` — are
      already in the APK's `jniLibs/` as `.so` files)
    - Strips static archives (`.a`) — already linked into the native lib
-   - Strips optional BEAM chunks to shrink file size
-   - Zips the tree to `android/app/src/main/assets/otp.zip`
+   - Strips sources, headers and docs (`lib/*/{src,include,doc}`,
+     `erts-*/{src,include,doc,man}`, `usr/include`)
+   - Strips optional chunks from every `.beam` with
+     `Mix.Release.strip_beam/2`, as `mix release` does; a `.beam` that
+     can't be stripped fails the build
+   - Zips the tree to `android/app/src/release/assets/otp.zip`
 5. Runs `./gradlew bundleRelease` to produce the signed `.aab`
 
 Output: `android/app/build/outputs/bundle/release/app-release.aab`
+
+OTP libs that the app never starts but that the default strip list keeps can
+be dropped from `otp.zip` in `mob.exs`:
+
+```elixir
+config :mob_dev,
+  android_strip_extra_prefixes: ~w(mnesia ssh eldap)
+```
+
+Each entry is an OTP application name (an atom or a string); every
+`lib/<name>-<vsn>` of the runtime goes. The list is explicit, so it wins over
+the app's dependency closure: a lib listed here is dropped even if a `.app`
+file names it, and the app crashes if it loads it. To find candidates, run
+`mix mob.snapshot_loaded` against a dev build on a device after exercising the
+app: a lib none of whose modules loaded is one.
 
 > **Why does `otp.zip` matter?**
 > `MobBridge.extractOtpIfNeeded()` in Kotlin extracts this zip into
