@@ -24,7 +24,8 @@ cross-compiling OTP for Android arm64/arm32, iOS sim, and iOS device, then
 staging the tarballs and uploading to GitHub Releases. Patches applied to
 OTP source when the tarballs are built live at `scripts/release/patches/`
 (`forker_start` skip, EPMD `NO_DAEMON` guard). The iOS device build also
-patches the cached EPMD source per app, in `NativeBuild.patch_epmd_source/1`
+patches the cached EPMD source at build time (once per cached runtime, shared
+by every app), in `NativeBuild.patch_epmd_source/1`
 (the `NO_DAEMON` guard again, for older tarballs, and the quiet accept retry
 of GenericJam/mob#215), so it fixes runtimes users already have.
 See `build_release.md` for the full release walkthrough.
