@@ -237,9 +237,16 @@ defmodule MobDev.HotPush do
   named in `mob.exs`'s `exclude_optional_apps` are not followed through an
   optional edge; each one that is compiled and left out that way is logged.
   One that something requires (not optionally) still ships.
+
+  Options:
+
+    * `:platform` - `:ios` ignores `exclude_optional_apps`. iOS builds copy
+      every compiled `ebin`, so the libs a slim pass keeps must cover the
+      excluded apps too. Anything else (the default, `:any`) applies it.
+    * `:exclude_optional_apps` - the list to use instead of `mob.exs`'s.
   """
-  @spec runtime_lib_names() :: MapSet.t(String.t())
-  def runtime_lib_names do
+  @spec runtime_lib_names(keyword()) :: MapSet.t(String.t())
+  def runtime_lib_names(opts \\ []) do
     config = Mix.Project.config()
     project_app = to_string(config[:app])
 
@@ -265,19 +272,59 @@ defmodule MobDev.HotPush do
     # project_app itself is excluded at the directory-selection step
     # (select_runtime_beam_dirs/4), where the stale-output concern lives.
     build_path = Mix.Project.build_path()
+    exclude = exclusions(opts)
 
     {expanded, excluded} =
       direct
       |> MapSet.put(project_app)
-      |> runtime_closure(build_path, excluded_optional_apps())
+      |> runtime_closure(build_path, exclude)
 
-    log_excluded_optional_apps(excluded, build_path)
+    report_exclusions(exclude, expanded, excluded, build_path)
     MapSet.difference(expanded, non_runtime_dep_names(config))
   end
 
-  # `config :mob_dev, exclude_optional_apps: [...]` in mob.exs, as strings.
-  defp excluded_optional_apps do
-    case MobDev.Config.load_mob_config()[:exclude_optional_apps] do
+  defp exclusions(opts) do
+    configured = Keyword.get_lazy(opts, :exclude_optional_apps, &configured_exclusions/0)
+
+    case Keyword.get(opts, :platform, :any) do
+      :ios ->
+        if configured != [] do
+          say_once(
+            :ios_exclusions,
+            "  exclude_optional_apps does not apply to iOS builds: every compiled app ships"
+          )
+        end
+
+        []
+
+      _ ->
+        configured
+    end
+  end
+
+  # runtime_lib_names/1 runs several times per command (pushes, NIF
+  # activation, release closures): read mob.exs once per process, i.e. once
+  # per Mix command.
+  defp configured_exclusions do
+    key = {__MODULE__, :exclude_optional_apps, Path.join(File.cwd!(), "mob.exs")}
+
+    case Process.get(key) do
+      nil ->
+        apps = parse_exclude_optional_apps(MobDev.Config.load_mob_config())
+        Process.put(key, apps)
+        apps
+
+      apps ->
+        apps
+    end
+  end
+
+  @doc false
+  # `exclude_optional_apps` out of a loaded mob.exs `:mob_dev` config, as
+  # strings. Public for testing.
+  @spec parse_exclude_optional_apps(keyword()) :: [String.t()]
+  def parse_exclude_optional_apps(mob_config) do
+    case mob_config[:exclude_optional_apps] do
       nil ->
         []
 
@@ -298,19 +345,62 @@ defmodule MobDev.HotPush do
     )
   end
 
-  # runtime_lib_names/0 runs several times per command (pushes, NIF
-  # activation, release closures): say each exclusion once per VM.
-  defp log_excluded_optional_apps(excluded, build_path) do
-    for {app, parents} <- excluded,
-        File.dir?(Path.join([build_path, "lib", app, "ebin"])),
-        key = {__MODULE__, :excluded_optional_app, app},
-        :persistent_term.get(key, false) == false do
-      :persistent_term.put(key, true)
+  @doc false
+  # Says, once per process, what each name of `exclude` did: left out (when
+  # it is compiled), still shipped because something requires it, or never
+  # met on an optional edge (a misspelled name, or not a dependency).
+  # `expanded` and `excluded` are runtime_closure/3's result. Public for
+  # testing.
+  @spec report_exclusions(
+          [String.t()],
+          MapSet.t(String.t()),
+          [{String.t(), [String.t()]}],
+          Path.t()
+        ) ::
+          :ok
+  def report_exclusions(exclude, expanded, excluded, build_path) do
+    left_out = Map.new(excluded)
 
-      Mix.shell().info(
-        "  #{app} left out of the runtime libs: optional for " <>
-          "#{Enum.join(parents, ", ")}, listed in mob.exs exclude_optional_apps"
-      )
+    for app <- exclude do
+      cond do
+        parents = left_out[app] ->
+          if File.dir?(Path.join([build_path, "lib", app, "ebin"])) do
+            say_once(
+              {:excluded, app},
+              "  #{app} left out of the runtime libs: optional for " <>
+                "#{Enum.join(parents, ", ")}, listed in mob.exs exclude_optional_apps"
+            )
+          end
+
+        MapSet.member?(expanded, app) ->
+          say_once(
+            {:excluded, app},
+            "  #{app} is listed in mob.exs exclude_optional_apps but still ships: " <>
+              "the project or another shipped app requires it"
+          )
+
+        true ->
+          say_once(
+            {:excluded, app},
+            [
+              :yellow,
+              "  mob.exs exclude_optional_apps: #{app} is not an optional dependency " <>
+                "of any shipped app (misspelled?)",
+              :reset
+            ]
+          )
+      end
+    end
+
+    :ok
+  end
+
+  defp say_once(what, message) do
+    key = {__MODULE__, :said, what}
+
+    unless Process.get(key) do
+      Process.put(key, true)
+      Mix.shell().info(message)
     end
 
     :ok

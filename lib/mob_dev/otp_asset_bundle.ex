@@ -76,7 +76,7 @@ defmodule MobDev.OtpAssetBundle do
   ## Options
 
     * `:required_apps` — names of the apps the release starts (normally
-      `MobDev.HotPush.runtime_lib_names/0`). They and everything their `.app`
+      `MobDev.HotPush.runtime_lib_names/1`). They and everything their `.app`
       files in the OTP tree need, transitively, are never stripped.
     * `:strip_extra_prefixes` — additional OTP lib prefixes to drop on top of
       the default list. Atoms or strings. Explicit, so it wins over

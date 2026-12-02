@@ -1175,13 +1175,17 @@ config :mob_dev,
 ```
 
 An app listed there is not followed through an optional edge, so neither is
-what only it needs, and each one dropped that way is printed once:
-`igniter left out of the runtime libs: optional for gettext_sigils, listed in
-mob.exs exclude_optional_apps`. It is kept if something requires it (not
-optionally) or the project depends on it. Leave out only apps the device
-never calls: one that is called anyway fails with `UndefinedFunctionError`.
-This doesn't change iOS native builds and releases, which copy every compiled
-BEAM.
+what only it needs, and each one dropped that way is printed once per
+command: `igniter left out of the runtime libs: optional for gettext_sigils,
+listed in mob.exs exclude_optional_apps`. It is kept if something requires it
+(not optionally) or the project depends on it, and that is printed too, as is
+a name that is never an optional dependency (a typo). Leave out only apps the
+device never calls: one that is called anyway fails with
+`UndefinedFunctionError`.
+
+The key doesn't apply to iOS native builds and releases. They copy every
+compiled BEAM, so the slim pass keeps the OTP libs the listed apps need as
+well.
 
 ### Application config on the device
 

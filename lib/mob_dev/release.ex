@@ -86,7 +86,11 @@ defmodule MobDev.Release do
 
       # The slim pass never strips an OTP lib the app's runtime closure needs
       # (MobDev.OtpRequiredApps); the script skips every name listed here.
-      keep_libs = otp_root |> MobDev.OtpRequiredApps.for_project() |> Enum.sort()
+      # `platform: :ios`: the script copies every compiled ebin, so apps that
+      # mob.exs's exclude_optional_apps leaves out elsewhere ship here, and
+      # the OTP libs they need must be kept.
+      keep_libs =
+        otp_root |> MobDev.OtpRequiredApps.for_project(platform: :ios) |> Enum.sort()
 
       env = [
         {"MOB_RELEASE_OUTPUT_DIR", output_dir},

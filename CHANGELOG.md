@@ -9,11 +9,12 @@
   (`igniter` and `sourceror` through `gettext_sigils`). The apps named in
   `exclude_optional_apps` are no longer followed through an optional edge,
   and each one dropped that way is printed. One that something requires
-  still ships. The list drives `MobDev.HotPush.runtime_lib_names/0`: hot
-  pushes, Android native builds and releases, NIF activation, and the OTP libs
-  both release slim passes keep. iOS native builds and releases still copy
-  every compiled BEAM. See "Which dependencies ship to the device" in the
-  README.
+  still ships, and a name that is never an optional dependency is flagged.
+  The list drives `MobDev.HotPush.runtime_lib_names/1` on Android: hot
+  pushes, native builds and releases, NIF activation, and the OTP libs the
+  release slim pass keeps. iOS builds ignore it: they copy every compiled
+  BEAM, and their slim passes keep the OTP libs those apps need. See "Which
+  dependencies ship to the device" in the README.
 
 ## [0.7.35] - 2026-12-01
 

@@ -222,6 +222,48 @@ defmodule MobDev.HotPushTest do
     end
   end
 
+  describe "runtime_lib_names/1 with exclude_optional_apps" do
+    # mint lists castore in optional_applications, and nothing in mob_dev's
+    # closure requires it.
+    test "leaves out an excluded optional app" do
+      assert MapSet.member?(HotPush.runtime_lib_names(exclude_optional_apps: []), "castore")
+
+      refute MapSet.member?(
+               HotPush.runtime_lib_names(exclude_optional_apps: ["castore"]),
+               "castore"
+             )
+    end
+
+    test "platform: :ios ignores the exclusions, and says so" do
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          libs = HotPush.runtime_lib_names(platform: :ios, exclude_optional_apps: ["castore"])
+          assert MapSet.member?(libs, "castore")
+        end)
+
+      assert out =~ "exclude_optional_apps does not apply to iOS builds"
+    end
+  end
+
+  describe "parse_exclude_optional_apps/1" do
+    test "is [] without the key" do
+      assert HotPush.parse_exclude_optional_apps([]) == []
+    end
+
+    test "takes atoms and strings" do
+      assert HotPush.parse_exclude_optional_apps(exclude_optional_apps: [:igniter, "sourceror"]) ==
+               ["igniter", "sourceror"]
+    end
+
+    test "raises on anything else" do
+      for bad <- [:igniter, "igniter", [:igniter, 1], %{}] do
+        assert_raise Mix.Error, ~r/exclude_optional_apps must be a list/, fn ->
+          HotPush.parse_exclude_optional_apps(exclude_optional_apps: bad)
+        end
+      end
+    end
+  end
+
   describe "runtime_closure/3 (optional applications)" do
     @describetag :tmp_dir
 
@@ -248,7 +290,7 @@ defmodule MobDev.HotPushTest do
     test "follows optional applications, as mix release does", %{tmp_dir: build} do
       # An app that calls Jason without declaring it (ecto_sqlite3) relies on
       # this: jason ships because phoenix lists it.
-      assert {libs, []} = MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, [])
+      assert {libs, []} = HotPush.runtime_closure(MapSet.new(["my_app"]), build, [])
 
       for app <- ~w(my_app phoenix jason bandit gettext_sigils igniter sourceror) do
         assert MapSet.member?(libs, app), "#{app} should ship"
@@ -257,7 +299,7 @@ defmodule MobDev.HotPushTest do
 
     test "leaves out an excluded optional app and what only it needs", %{tmp_dir: build} do
       assert {libs, excluded} =
-               MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["igniter"])
+               HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["igniter"])
 
       refute MapSet.member?(libs, "igniter")
       refute MapSet.member?(libs, "sourceror")
@@ -269,7 +311,7 @@ defmodule MobDev.HotPushTest do
       write_app(build, "my_app", applications: ~w(kernel phoenix gettext_sigils jason)a)
 
       assert {libs, []} =
-               MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+               HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
 
       assert MapSet.member?(libs, "jason")
     end
@@ -281,9 +323,40 @@ defmodule MobDev.HotPushTest do
       write_app(build, "json_user", applications: ~w(kernel jason)a)
 
       assert {libs, []} =
-               MobDev.HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+               HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
 
       assert MapSet.member?(libs, "jason")
+    end
+
+    test "reports each excluded app once per process", %{tmp_dir: build} do
+      {libs, excluded} =
+        HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["igniter", "jason"])
+
+      report = fn ->
+        HotPush.report_exclusions(["igniter", "jason", "ignitor"], libs, excluded, build)
+      end
+
+      out = ExUnit.CaptureIO.capture_io(report)
+
+      assert out =~
+               "igniter left out of the runtime libs: optional for gettext_sigils, " <>
+                 "listed in mob.exs exclude_optional_apps"
+
+      assert out =~ "jason left out of the runtime libs: optional for phoenix"
+      assert out =~ "ignitor is not an optional dependency of any shipped app (misspelled?)"
+      assert ExUnit.CaptureIO.capture_io(report) == ""
+    end
+
+    test "says an excluded app that is required still ships", %{tmp_dir: build} do
+      write_app(build, "my_app", applications: ~w(kernel phoenix jason)a)
+      {libs, excluded} = HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          HotPush.report_exclusions(["jason"], libs, excluded, build)
+        end)
+
+      assert out =~ "jason is listed in mob.exs exclude_optional_apps but still ships"
     end
 
     defp write_app(build, name, props) do

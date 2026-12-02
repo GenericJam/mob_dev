@@ -6,7 +6,7 @@
 
 ## Context
 
-`MobDev.HotPush.runtime_lib_names/0` decides which libs reach the device on
+`MobDev.HotPush.runtime_lib_names/1` decides which libs reach the device on
 hot pushes and Android native builds and releases, which OTP libs the slim
 passes keep (iOS included), and which deps `MobDev.Plugin.NifActivation`
 treats as plugins. iOS native builds and releases copy every compiled BEAM
@@ -33,16 +33,27 @@ Keep following optional applications. A `mob.exs` key,
 `exclude_optional_apps`, names apps not to follow through an *optional* edge.
 What only an excluded app needs is not reached either. An excluded app still
 ships if something requires it (not optionally) or the project depends on it.
-Every excluded app that is compiled and left out is printed once per VM (a
-`:persistent_term` flag per app, since `runtime_lib_names/0` runs several
-times per command), naming the apps that list it as optional.
+Every excluded app that is compiled and left out is printed, naming the apps
+that list it as optional. A listed name that still ships because something
+requires it is printed too, and one never met on an optional edge (a
+misspelled name) is printed as a warning. `runtime_lib_names/1` runs several
+times per command, so `mob.exs` is read and each line printed once per
+process, i.e. once per Mix command.
+
+iOS builds ignore the key (`platform: :ios`). They copy every compiled
+`ebin`, so an excluded app's BEAMs ship there anyway. The OTP libs the iOS
+slim passes keep must then cover what those apps need: otherwise an app that
+lists one optionally would start it on the device and fail on a stripped OTP
+lib (`igniter` needs `inets`, which the slim pass drops). Making the iOS copy
+follow `runtime_lib_names/1` would let the key apply there too; it is
+separate work.
 
 ## Consequences
 
 - Nothing changes for an app that doesn't set the key.
 - Excluding an app the device does call fails at that call, as any missing
   module would. The printed line makes that traceable.
-- The list applies everywhere `runtime_lib_names/0` does, hot pushes
+- The list applies everywhere `runtime_lib_names/1` does on Android, hot pushes
   included, so an Android dev build matches the release.
-- iOS builds still ship excluded apps' BEAMs, because they copy every
-  compiled `ebin`. Making them follow `runtime_lib_names/0` is separate work.
+- iOS builds ship excluded apps as before; a line says the key doesn't apply
+  there.

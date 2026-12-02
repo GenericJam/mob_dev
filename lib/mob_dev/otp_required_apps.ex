@@ -11,7 +11,7 @@ defmodule MobDev.OtpRequiredApps do
   ship the full OTP tree, so the failure only shows in release builds.
 
   The closure starts from the project's runtime dependency set
-  (`MobDev.HotPush.runtime_lib_names/0`, which walks the `.app` files under
+  (`MobDev.HotPush.runtime_lib_names/1`, which walks the `.app` files under
   `_build`) and continues through the `.app` files of the OTP tree being
   bundled, so an OTP lib needed only by another OTP lib is kept as well.
   """
@@ -19,9 +19,14 @@ defmodule MobDev.OtpRequiredApps do
   @doc """
   Every app the current Mix project needs at runtime, resolved against the
   OTP tree at `otp_tree`. A slim pass must not strip any name in it.
+
+  `opts` go to `MobDev.HotPush.runtime_lib_names/1`: an iOS slim pass passes
+  `platform: :ios`, because iOS builds ship every compiled app, including the
+  ones `exclude_optional_apps` leaves out elsewhere.
   """
-  @spec for_project(Path.t()) :: MapSet.t(String.t())
-  def for_project(otp_tree), do: closure(otp_tree, MobDev.HotPush.runtime_lib_names())
+  @spec for_project(Path.t(), keyword()) :: MapSet.t(String.t())
+  def for_project(otp_tree, opts \\ []),
+    do: closure(otp_tree, MobDev.HotPush.runtime_lib_names(opts))
 
   @doc """
   `seeds` plus every app they need, transitively, through the
@@ -36,7 +41,7 @@ defmodule MobDev.OtpRequiredApps do
       |> Path.wildcard()
       |> Enum.flat_map(fn app_file ->
         case read_app(app_file) do
-          {:ok, name, deps} -> [{name, deps}]
+          {:ok, name, required, optional} -> [{name, required ++ optional}]
           :error -> []
         end
       end)
@@ -53,33 +58,35 @@ defmodule MobDev.OtpRequiredApps do
   """
   @spec split_app_dependencies(Path.t()) :: {[String.t()], [String.t()]}
   def split_app_dependencies(path) do
-    case :file.consult(String.to_charlist(path)) do
-      {:ok, [{:application, _name, props}]} when is_list(props) ->
-        optional = Keyword.get(props, :optional_applications, [])
-
-        {opt, req} =
-          (Keyword.get(props, :applications, []) ++
-             Keyword.get(props, :included_applications, []))
-          |> Enum.split_with(&(&1 in optional))
-
-        {Enum.map(req, &to_string/1), Enum.map(opt, &to_string/1)}
-
-      _ ->
-        {[], []}
+    case read_app(path) do
+      {:ok, _name, required, optional} -> {required, optional}
+      :error -> {[], []}
     end
   end
 
+  # `{:ok, name, required, optional}` for the `.app` file at `path`, the apps
+  # as strings (see split_app_dependencies/1), or `:error`.
   defp read_app(path) do
     case :file.consult(String.to_charlist(path)) do
       {:ok, [{:application, name, props}]} when is_list(props) ->
-        deps =
-          Keyword.get(props, :applications, []) ++
-            Keyword.get(props, :included_applications, [])
+        optional = list_prop(props, :optional_applications)
 
-        {:ok, to_string(name), Enum.map(deps, &to_string/1)}
+        {opt, req} =
+          (list_prop(props, :applications) ++ list_prop(props, :included_applications))
+          |> Enum.split_with(&(&1 in optional))
+
+        {:ok, to_string(name), Enum.map(req, &to_string/1), Enum.map(opt, &to_string/1)}
 
       _ ->
         :error
+    end
+  end
+
+  # A malformed (non-list) value reads as [] rather than raising mid-build.
+  defp list_prop(props, key) do
+    case Keyword.get(props, key, []) do
+      list when is_list(list) -> list
+      _ -> []
     end
   end
 

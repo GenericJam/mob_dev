@@ -55,7 +55,7 @@ defmodule MobDev.Plugin.NifActivation do
   @doc """
   Device-runtime deps that ship a manifest declaring at least one NIF but are
   not in `activated`. `runtime` is the set of dep names that ship to the device
-  (`MobDev.HotPush.runtime_lib_names/0`): an `only: :dev` or `runtime: false`
+  (`MobDev.HotPush.runtime_lib_names/1`): an `only: :dev` or `runtime: false`
   dep never reaches the app, so activating it would fix nothing. Tier-0
   plugins (no manifest), manifests without `nifs:`, and activated plugins are
   never flagged. Sorted.
