@@ -4650,7 +4650,7 @@ defmodule MobDev.NativeBuild do
   @spec copy_bundle_resources!(Path.t()) :: :ok
   def copy_bundle_resources!(app_path) do
     for lproj <- Path.wildcard("ios/*.lproj"), File.dir?(lproj) do
-      File.cp_r!(lproj, Path.join(app_path, Path.basename(lproj)))
+      File.cp_r!(lproj, Path.join(app_path, Path.basename(lproj)), dereference_symlinks: true)
     end
 
     if File.regular?("ios/PrivacyInfo.xcprivacy"),

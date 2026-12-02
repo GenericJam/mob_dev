@@ -179,7 +179,11 @@ defmodule MobDev.GooglePlay.SetupWizardTest do
                  io
                )
 
-      assert wizard_output() =~ "{:quota, :exceeded}"
+      output = wizard_output()
+      assert output =~ "{:quota, :exceeded}"
+      assert output =~ "Complete either part in Play Console"
+      assert output =~ "Either part sends the same invitation"
+      refute output =~ "two steps"
     end
   end
 

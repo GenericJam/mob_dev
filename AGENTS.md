@@ -438,8 +438,9 @@ Real fix: `sim_runtime_dir/0` should detect `ios/build.zig` and use
   `MobDev.AppConfig.write!/1` regenerates it from `config/config.exs` +
   `runtime.exs` (minus `:mob_dev`) wherever the app's BEAMs are collected:
   `HotPush`'s `app_compile_path/0` (every deploy/push/watch/Android release),
-  the iOS `copy_app_beams/2` (sim + device) and the iOS release script's
-  `_build/dev` copy. A new path that ships the app's ebin some other way must
+  the iOS `copy_app_beams/2` (sim + device) and the iOS release
+  (`Mix.Project.compile_path/0`, copied from `$MOB_BUILD_PATH` by
+  `release_device.sh`). A new path that ships the app's ebin some other way must
   call it too, or that platform boots with nil config. mob applies it at start.
 - **`mob.exs` `url_schemes` is stamped on every native build path.** The dev
   Android build and `ReleaseAndroid.build_aab/1` call

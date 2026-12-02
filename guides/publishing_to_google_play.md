@@ -268,7 +268,7 @@ cat ~/.google_play/aircartmax-service-account.json | grep client_email
 
 #### 1.4.4 Grant the service account Play Console access
 
-This requires **two separate actions** in Play Console — both are needed.
+Use **either** of the two paths below in Play Console — either part is enough.
 
 ##### Part A — Grant access via API access page
 
@@ -302,9 +302,9 @@ Still in **Play Console**, account level:
 
 5. Click **Apply** → **Invite user**
 
-Both paths must be completed. Doing only one results in HTTP 403
-"The caller does not have permission" when uploading. Service accounts
-auto-accept invitations — permissions are active within a few minutes.
+Either part sends the same invitation — you do not need to complete both.
+Service accounts auto-accept invitations, and permissions are active within a
+few minutes.
 
 #### 1.4.5 Configure `mob.local.exs`
 
@@ -447,9 +447,10 @@ Builds everything needed for a signed release AAB:
    - Strips static archives (`.a`) — already linked into the native lib
    - Strips sources, headers and docs (`lib/*/{src,include,doc}`,
      `erts-*/{src,include,doc,man}`, `usr/include`)
-   - Strips optional chunks from every `.beam` with
-     `Mix.Release.strip_beam/2`, as `mix release` does; a `.beam` that
-     can't be stripped fails the build
+   - Strips optional chunks from every `.beam` by rebuilding each module with
+     `:beam_lib` over the explicit OTP 29 runtime chunk set (OTP 29's
+     significant chunks plus `Attr`); a `.beam` that can't be stripped fails
+     the build
    - Zips the tree to `android/app/src/release/assets/otp.zip`
 5. Runs `./gradlew bundleRelease` to produce the signed `.aab`
 
@@ -732,23 +733,24 @@ This is a one-time step per Cloud project.
 ### "HTTP 403" or "The caller does not have permission"
 
 The service account exists and the API is enabled, but Play Console
-publishing permission isn't fully wired. There are **two** required steps —
-missing either one causes this error.
+publishing permission hasn't been granted (or doesn't cover this app). Grant
+it via **either** path in Play Console:
 
-**Step 1 — Grant access via API access page:**
+**Part A — Grant access via API access page:**
 
 Play Console (account level) → **Setup** → **API access** → find your
 service account in the list → click **Grant access** → set role to
-**Release manager** → Apply.
+**Release manager** → Apply → Invite user.
 
-**Step 2 — Invite via Users and permissions:**
+**Part B — Invite via Users and permissions:**
 
 Play Console (account level) → **Users and permissions** → **Invite new
 users** → paste `client_email` from the JSON → role **Release manager** →
 Apply → Invite user.
 
-Both steps are required. Doing only the Users and permissions invite (Step 2)
-without the API access Grant (Step 1) is the most common cause of this error.
+Either part sends the same invitation; if the service account is already in
+**Users and permissions**, open it there and confirm it has release
+permissions on this app (or account-wide).
 
 Also confirm you're working in Play Console (https://play.google.com/console),
 not Google Cloud Console — GCP IAM roles have no effect on Play publishing.
