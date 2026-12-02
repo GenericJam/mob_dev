@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.7.36] - 2026-12-02
+
 ### Added
 
 - **`exclude_optional_apps` in `mob.exs` (Android release).** Deploys and
