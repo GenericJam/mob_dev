@@ -12,14 +12,98 @@ defmodule MobDev.ReleaseScriptTest do
   # plus a CFBundleVersion bump.
   #
   # These tests catch any accidental regression of those fixes at
-  # `mix test` time. They don't EXECUTE the script (that needs Xcode +
-  # a paid Apple Developer account); they just check that the bash
-  # commands we depend on are present.
+  # `mix test` time. They don't execute the full script (that needs Xcode +
+  # a paid Apple Developer account); host-only blocks are executed where that
+  # proves their behavior, and the remaining commands are checked by shape.
 
   alias MobDev.Release
 
   setup_all do
     {:ok, sh: Release.release_device_sh()}
+  end
+
+  defp bundle_resources_block(sh) do
+    [block] =
+      Regex.run(
+        Regex.compile!(
+          "^for LPROJ in ios/\\*\\.lproj; do\\n.*?^if \\[ -f ios/PrivacyInfo\\.xcprivacy \\]; then\\n.*?^fi\\n",
+          "ms"
+        ),
+        sh
+      )
+
+    block
+  end
+
+  defp run_bundle_resources_block(sh, dir) do
+    app = Path.join(dir, "Build/My Demo.app")
+    File.mkdir_p!(Path.join(dir, "ios"))
+    File.mkdir_p!(app)
+
+    {output, status} =
+      System.cmd("bash", ["-e", "-c", bundle_resources_block(sh)],
+        cd: dir,
+        env: [{"APP", app}],
+        stderr_to_stdout: true
+      )
+
+    {app, output, status}
+  end
+
+  describe "bundle resources" do
+    # The usage descriptions' translations (ios/<lang>.lproj/InfoPlist.strings)
+    # and the privacy manifest are only read from the bundle's root; without
+    # them App Store Connect asks for required-reason APIs (ITMS-91053).
+    test "copies directory resources into an app path containing a space", %{sh: sh} do
+      dir =
+        Path.join(System.tmp_dir!(), "release_resources_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(Path.join(dir, "ios/fr-resources"))
+      File.write!(Path.join(dir, "ios/fr-resources/InfoPlist.strings"), "translations")
+      File.ln_s!("fr-resources", Path.join(dir, "ios/fr.lproj"))
+      File.write!(Path.join(dir, "ios/notes.lproj"), "not a localization directory")
+      File.write!(Path.join(dir, "ios/PrivacyInfo.xcprivacy"), "privacy")
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      {app, output, status} = run_bundle_resources_block(sh, dir)
+
+      assert status == 0, output
+      assert File.dir?(Path.join(app, "fr.lproj"))
+      refute match?({:ok, _target}, File.read_link(Path.join(app, "fr.lproj")))
+      assert File.read!(Path.join(app, "fr.lproj/InfoPlist.strings")) == "translations"
+      assert File.read!(Path.join(app, "PrivacyInfo.xcprivacy")) == "privacy"
+      refute File.exists?(Path.join(app, "notes.lproj"))
+    end
+
+    test "missing resources neither fail nor copy the unmatched glob literally", %{sh: sh} do
+      dir =
+        Path.join(System.tmp_dir!(), "release_resources_#{System.unique_integer([:positive])}")
+
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      {app, output, status} = run_bundle_resources_block(sh, dir)
+
+      assert status == 0, output
+      assert File.ls!(app) == []
+      refute File.exists?(Path.join(app, "*.lproj"))
+    end
+
+    test "copies after the Info.plist edits and before code signing", %{sh: sh} do
+      resource_copy = :binary.match(sh, "for LPROJ in ios/*.lproj; do")
+      codesign = :binary.match(sh, ~s|codesign --force --sign "$SIGN_IDENTITY"|)
+
+      assert {resource_pos, _} = resource_copy
+      assert {codesign_pos, _} = codesign
+
+      plist_edits =
+        sh
+        |> binary_part(0, codesign_pos)
+        |> :binary.matches(~s|"$APP/Info.plist"|)
+
+      assert {plist_pos, _} = List.last(plist_edits)
+      assert plist_pos < resource_pos
+      assert resource_pos < codesign_pos
+    end
   end
 
   describe "Mix env" do

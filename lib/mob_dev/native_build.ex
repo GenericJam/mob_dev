@@ -4595,7 +4595,12 @@ defmodule MobDev.NativeBuild do
   # builds of one project installing under different ids, so
   # `xcrun simctl launch <udid> <configured-id>` failed and callers had to
   # guess which id a given build had used.
-  defp bundle_ios_app(binary_path, display_name, cfg, build_dir) do
+  @doc false
+  # The simulator bundle-assembly edge. Public so tests exercise the wiring
+  # from the build step to Info.plist and bundle-resource copying.
+  @spec bundle_ios_app(Path.t(), String.t(), keyword(), Path.t()) ::
+          {:ok, Path.t()} | {:error, String.t()}
+  def bundle_ios_app(binary_path, display_name, cfg, build_dir) do
     bundle_id = ios_bundle_id(cfg)
     app_path = Path.join(build_dir, "#{display_name}.app")
     File.rm_rf!(app_path)
@@ -4610,6 +4615,7 @@ defmodule MobDev.NativeBuild do
 
       true ->
         write_bundle_info_plist!(app_path, cfg, bundle_id)
+        copy_bundle_resources!(app_path)
         if File.dir?("ios/Assets.xcassets/AppIcon.appiconset"), do: compile_ios_icons(app_path)
         announce_bundle_id(bundle_id)
         {:ok, app_path}
@@ -4632,6 +4638,25 @@ defmodule MobDev.NativeBuild do
     apply_fonts_to_ios_bundle!(info_plist, app_path)
     plist_set!(info_plist, ":CFBundleIdentifier", bundle_id)
     info_plist
+  end
+
+  @doc false
+  # The app's localized resources and privacy manifest, copied to the root of
+  # the bundle at `app_path`, where iOS and App Store Connect look for them:
+  # each `ios/<lang>.lproj` directory (e.g. `fr.lproj/InfoPlist.strings`, the
+  # usage descriptions in French) and `ios/PrivacyInfo.xcprivacy`. Either may
+  # be absent. The iOS release copies the same (`release_device.sh`). Public
+  # for testing.
+  @spec copy_bundle_resources!(Path.t()) :: :ok
+  def copy_bundle_resources!(app_path) do
+    for lproj <- Path.wildcard("ios/*.lproj"), File.dir?(lproj) do
+      File.cp_r!(lproj, Path.join(app_path, Path.basename(lproj)))
+    end
+
+    if File.regular?("ios/PrivacyInfo.xcprivacy"),
+      do: File.cp!("ios/PrivacyInfo.xcprivacy", Path.join(app_path, "PrivacyInfo.xcprivacy"))
+
+    :ok
   end
 
   # The installed bundle id is what every follow-up command needs (`xcrun
@@ -4912,7 +4937,12 @@ defmodule MobDev.NativeBuild do
   # `# ── Bundle / Code signing / Installing ──` blocks. The binary is read
   # from `ios/zig-out/<app_name>`, as on the simulator.
 
-  defp bundle_ios_device_app(binary_path, otp_root, cfg, build_dir) do
+  @doc false
+  # The physical-device bundle-assembly edge. Public so tests exercise the
+  # wiring from the build step to Info.plist and bundle-resource copying.
+  @spec bundle_ios_device_app(Path.t(), Path.t(), keyword(), Path.t()) ::
+          {:ok, Path.t()} | {:error, String.t()}
+  def bundle_ios_device_app(binary_path, otp_root, cfg, build_dir) do
     app_name = ios_display_name()
     app_module = Mix.Project.config() |> Keyword.fetch!(:app) |> Atom.to_string()
     bundle_id = ios_bundle_id(cfg)
@@ -4933,6 +4963,7 @@ defmodule MobDev.NativeBuild do
 
       true ->
         info_plist = write_bundle_info_plist!(app_path, cfg, bundle_id)
+        copy_bundle_resources!(app_path)
         plist_set!(info_plist, ":CFBundleExecutable", app_name)
         plist_set!(info_plist, ":CFBundleName", app_name)
         announce_bundle_id(bundle_id)

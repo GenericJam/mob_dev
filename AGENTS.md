@@ -605,6 +605,9 @@ narrowing functions). Don't make them private:
 - `OtpDownloader.valid_otp_dir?/2`, `ios_device_extras_present?/1`
 - `PythonAppleSupport.valid_dir?/1`, `PythonAndroidSupport.valid_dir?/1`
 - `NativeBuild.narrow_platforms_for_device/2`, `ios_toolchain_available?/0`, `read_sdk_dir/1`, `fallback_entitlements_plist/3`
+- `NativeBuild.bundle_ios_app/4`, `bundle_ios_device_app/4` and
+  `copy_bundle_resources!/1` (the simulator and physical-device bundle-assembly
+  edges, including Info.plist and app resource wiring)
 - `NativeBuild.pythonx_in_project?/1`, `python_apple_support_env/2`
 - `NativeBuild.__prune_plugin_artifacts__/2` (the plugin-removal prune; ledger-tracked per merge concern)
 - `Mix.Tasks.Mob.Doctor.__zig_install_fix__/0`
