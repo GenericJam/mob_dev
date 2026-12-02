@@ -115,6 +115,34 @@ defmodule MobDev.ReleaseAndroidTest do
     end
   end
 
+  describe "prune_excluded_apps!/4" do
+    @describetag :tmp_dir
+
+    test "removes an excluded Mix dep the release doesn't ship, and only that", %{tmp_dir: dir} do
+      staging = Path.join(dir, "staging")
+      build = Path.join(dir, "build")
+
+      # pythonx: staged into the OTP tree by the native build, excluded.
+      # jason: excluded but still shipped. inets: an OTP lib, not a Mix dep.
+      for lib <- ~w(pythonx-0.4.7 jason-1.4.4 inets-9.3.2 kernel-11.0) do
+        File.mkdir_p!(Path.join([staging, "lib", lib, "ebin"]))
+      end
+
+      for app <- ~w(pythonx jason), do: File.mkdir_p!(Path.join([build, "lib", app, "ebin"]))
+
+      assert :ok =
+               ReleaseAndroid.prune_excluded_apps!(
+                 staging,
+                 ~w(pythonx jason inets),
+                 MapSet.new(~w(my_app jason)),
+                 build
+               )
+
+      assert staging |> Path.join("lib") |> File.ls!() |> Enum.sort() ==
+               ~w(inets-9.3.2 jason-1.4.4 kernel-11.0)
+    end
+  end
+
   describe "build_zip/5" do
     @describetag :tmp_dir
 

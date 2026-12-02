@@ -17,16 +17,18 @@ defmodule MobDev.OtpRequiredApps do
   """
 
   @doc """
-  Every app the current Mix project needs at runtime, resolved against the
-  OTP tree at `otp_tree`. A slim pass must not strip any name in it.
+  Every app the current Mix project needs at runtime on `platform`, resolved
+  against the OTP tree at `otp_tree`. A slim pass must not strip any name in
+  it.
 
-  `opts` go to `MobDev.HotPush.runtime_lib_names/1`: an iOS slim pass passes
-  `platform: :ios`, because iOS builds ship every compiled app, including the
-  ones `exclude_optional_apps` leaves out elsewhere.
+  `platform` is required so that no slim pass can leave it out by accident:
+  iOS builds ship every compiled app, including the ones `exclude_optional_apps`
+  leaves out on Android, so an iOS slim pass must keep what those need too
+  (see `MobDev.HotPush.runtime_lib_names/1`).
   """
-  @spec for_project(Path.t(), keyword()) :: MapSet.t(String.t())
-  def for_project(otp_tree, opts \\ []),
-    do: closure(otp_tree, MobDev.HotPush.runtime_lib_names(opts))
+  @spec for_project(Path.t(), :ios | :android) :: MapSet.t(String.t())
+  def for_project(otp_tree, platform) when platform in [:ios, :android],
+    do: closure(otp_tree, MobDev.HotPush.runtime_lib_names(platform: platform))
 
   @doc """
   `seeds` plus every app they need, transitively, through the

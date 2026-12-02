@@ -11,10 +11,14 @@
   and each one dropped that way is printed. One that something requires
   still ships, and a name that is never an optional dependency is flagged.
   The list drives `MobDev.HotPush.runtime_lib_names/1` on Android: hot
-  pushes, native builds and releases, NIF activation, and the OTP libs the
-  release slim pass keeps. iOS builds ignore it: they copy every compiled
-  BEAM, and their slim passes keep the OTP libs those apps need. See "Which
-  dependencies ship to the device" in the README.
+  pushes, native builds and releases, and the OTP libs the release slim pass
+  keeps. The Android release also removes an excluded app that the native
+  build staged into the OTP tree (`pythonx`). iOS builds ignore the list:
+  they copy every compiled BEAM, and their slim passes keep the OTP libs
+  those apps need. The inactive NIF warning, shared by both platforms,
+  ignores it too. An edit to `mob.exs` is seen without restarting
+  `mob.watch` or `mob.server`. See "Which dependencies ship to the device"
+  in the README.
 
 ## [0.7.35] - 2026-12-01
 

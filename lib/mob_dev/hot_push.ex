@@ -284,7 +284,7 @@ defmodule MobDev.HotPush do
   end
 
   defp exclusions(opts) do
-    configured = Keyword.get_lazy(opts, :exclude_optional_apps, &configured_exclusions/0)
+    configured = Keyword.get_lazy(opts, :exclude_optional_apps, &exclude_optional_apps/0)
 
     case Keyword.get(opts, :platform, :any) do
       :ios ->
@@ -302,19 +302,30 @@ defmodule MobDev.HotPush do
     end
   end
 
-  # runtime_lib_names/1 runs several times per command (pushes, NIF
-  # activation, release closures): read mob.exs once per process, i.e. once
-  # per Mix command.
-  defp configured_exclusions do
-    key = {__MODULE__, :exclude_optional_apps, Path.join(File.cwd!(), "mob.exs")}
+  @doc false
+  # mob.exs's `exclude_optional_apps`, as strings. runtime_lib_names/1 runs
+  # several times per command (pushes, NIF activation, release closures), so
+  # the evaluated value is cached in the process, keyed on the file's
+  # contents: long-lived commands (mob.watch, mob.server) see an edit at the
+  # next call without evaluating mob.exs each time.
+  @spec exclude_optional_apps() :: [String.t()]
+  def exclude_optional_apps do
+    path = Path.join(File.cwd!(), "mob.exs")
+    key = {__MODULE__, :exclude_optional_apps, path}
+
+    digest =
+      case File.read(path) do
+        {:ok, text} -> :erlang.md5(text)
+        {:error, _} -> nil
+      end
 
     case Process.get(key) do
-      nil ->
-        apps = parse_exclude_optional_apps(MobDev.Config.load_mob_config())
-        Process.put(key, apps)
+      {^digest, apps} ->
         apps
 
-      apps ->
+      _ ->
+        apps = parse_exclude_optional_apps(MobDev.Config.load_mob_config())
+        Process.put(key, {digest, apps})
         apps
     end
   end

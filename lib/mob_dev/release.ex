@@ -90,7 +90,7 @@ defmodule MobDev.Release do
       # mob.exs's exclude_optional_apps leaves out elsewhere ship here, and
       # the OTP libs they need must be kept.
       keep_libs =
-        otp_root |> MobDev.OtpRequiredApps.for_project(platform: :ios) |> Enum.sort()
+        otp_root |> MobDev.OtpRequiredApps.for_project(:ios) |> Enum.sort()
 
       env = [
         {"MOB_RELEASE_OUTPUT_DIR", output_dir},

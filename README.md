@@ -1185,7 +1185,10 @@ device never calls: one that is called anyway fails with
 
 The key doesn't apply to iOS native builds and releases. They copy every
 compiled BEAM, so the slim pass keeps the OTP libs the listed apps need as
-well.
+well. The Android release removes a listed app that the native build placed
+in the OTP tree itself (`pythonx`) when the app doesn't ship it. `mix
+mob.watch` and `mix mob.server` pick up an edit to the key without a
+restart.
 
 ### Application config on the device
 

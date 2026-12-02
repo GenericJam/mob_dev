@@ -37,8 +37,15 @@ Every excluded app that is compiled and left out is printed, naming the apps
 that list it as optional. A listed name that still ships because something
 requires it is printed too, and one never met on an optional edge (a
 misspelled name) is printed as a warning. `runtime_lib_names/1` runs several
-times per command, so `mob.exs` is read and each line printed once per
-process, i.e. once per Mix command.
+times per command, so each line is printed once per process, and the
+evaluated `mob.exs` value is cached in the process, keyed on the file's
+contents: `mob.watch` and `mob.server` see an edit without a restart.
+
+The Android native build stages some deps (`pythonx`) into the cached OTP
+tree itself, outside `runtime_lib_names/1`, and the release copies that tree
+whole. The Android release therefore removes the staged tree's
+`lib/<app>-*` of each excluded Mix dep it doesn't ship; otherwise the app
+would ship while the slim pass strips what it needs (`inets`).
 
 iOS builds ignore the key (`platform: :ios`). They copy every compiled
 `ebin`, so an excluded app's BEAMs ship there anyway. The OTP libs the iOS
@@ -46,7 +53,9 @@ slim passes keep must then cover what those apps need: otherwise an app that
 lists one optionally would start it on the device and fail on a stripped OTP
 lib (`igniter` needs `inets`, which the slim pass drops). Making the iOS copy
 follow `runtime_lib_names/1` would let the key apply there too; it is
-separate work.
+separate work. `MobDev.OtpRequiredApps.for_project/2` takes the platform as
+a required argument, so a slim pass can't drop it by accident. The inactive
+NIF warning runs in prep shared by both platforms, so it ignores the key too.
 
 ## Consequences
 

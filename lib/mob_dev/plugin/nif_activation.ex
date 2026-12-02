@@ -283,7 +283,11 @@ defmodule MobDev.Plugin.NifActivation do
   @doc "`inactive_nif_plugins/3` for this project, against the activated plugins."
   @spec inactive_nif_plugins([atom()]) :: [atom()]
   def inactive_nif_plugins(activated) do
-    inactive_nif_plugins(dep_manifests(), activated, MobDev.HotPush.runtime_lib_names())
+    # Every compiled app, exclude_optional_apps ignored: this runs in the
+    # native-build prep shared by both platforms, and iOS ships the excluded
+    # apps' BEAMs too, so an inactive NIF among them must still be named.
+    runtime = MobDev.HotPush.runtime_lib_names(exclude_optional_apps: [])
+    inactive_nif_plugins(dep_manifests(), activated, runtime)
   end
 
   @doc "Where the native-build record lives: under `Mix.Project.build_path/0`."

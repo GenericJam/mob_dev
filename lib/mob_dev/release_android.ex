@@ -108,6 +108,13 @@ defmodule MobDev.ReleaseAndroid do
 
     case System.cmd("cp", ["-R", otp_dir <> "/.", staging], stderr_to_stdout: true) do
       {_, 0} ->
+        prune_excluded_apps!(
+          staging,
+          MobDev.HotPush.exclude_optional_apps(),
+          MobDev.HotPush.runtime_lib_names(),
+          Mix.Project.build_path()
+        )
+
         add_app_beams!(staging, app_name)
         add_app_priv!(staging, app_name)
         add_exqlite!(staging)
@@ -194,6 +201,24 @@ defmodule MobDev.ReleaseAndroid do
             "Run `mix compile` in this Mix env (MIX_ENV=#{Mix.env()}) before the release."
         )
     end
+  end
+
+  @doc false
+  # Removes the staged OTP tree's `lib/<app>-*` of each `exclude` app the
+  # release doesn't ship (not in `runtime_libs`) and that is a compiled Mix
+  # dep (under `build_path`), so OTP's own libs are left to the slim pass.
+  # The native build stages some deps (pythonx) into the cached OTP tree
+  # itself, outside runtime_lib_names/1: left there, an excluded one would
+  # ship while the slim pass strips what it needs (inets). Public for testing.
+  @spec prune_excluded_apps!(Path.t(), [String.t()], MapSet.t(String.t()), Path.t()) :: :ok
+  def prune_excluded_apps!(staging, exclude, runtime_libs, build_path) do
+    for app <- exclude,
+        not MapSet.member?(runtime_libs, app),
+        File.dir?(Path.join([build_path, "lib", app, "ebin"])) do
+      prune_otp_lib!(staging, app)
+    end
+
+    :ok
   end
 
   @doc false
