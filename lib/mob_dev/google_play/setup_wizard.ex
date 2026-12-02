@@ -504,7 +504,7 @@ defmodule MobDev.GooglePlay.SetupWizard do
   defp format_reason(reason), do: inspect(reason)
 
   defp print_manual_grant_instructions(shell, sa_email) do
-    shell.info("  Complete these two steps in Play Console to grant publishing access:")
+    shell.info("  Complete either part in Play Console to grant publishing access:")
     shell.info("")
     shell.info("  Part A — API access page:")
     shell.info("    Play Console → Setup → API access → Grant access next to the service account")

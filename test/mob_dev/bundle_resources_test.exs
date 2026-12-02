@@ -62,6 +62,19 @@ defmodule MobDev.BundleResourcesTest do
     refute File.exists?(Path.join(app, "notes.lproj"))
   end
 
+  test "dereferences a symlinked ios/<lang>.lproj into a real directory", %{app: app} do
+    File.mkdir_p!(app)
+    File.mkdir_p!("ios/fr-resources")
+    File.write!("ios/fr-resources/InfoPlist.strings", ~s("NSCameraUsageDescription" = "Photo";\n))
+    File.ln_s!("fr-resources", "ios/fr.lproj")
+
+    assert NativeBuild.copy_bundle_resources!(app) == :ok
+
+    bundled = Path.join(app, "fr.lproj")
+    assert {:ok, %File.Stat{type: :directory}} = File.lstat(bundled)
+    assert File.read!(Path.join(bundled, "InfoPlist.strings")) =~ "NSCameraUsageDescription"
+  end
+
   test "an app with neither copies nothing", %{app: app} do
     File.mkdir_p!(app)
     assert NativeBuild.copy_bundle_resources!(app) == :ok

@@ -1,11 +1,18 @@
 ## [Unreleased]
 
+## [0.7.35] - 2026-12-01
+
 ### Added
 
 - **`android_strip_extra_prefixes` in `mob.exs`.** OTP libs to drop from the
   Android `otp.zip` on top of the default strip list, even if the app's
   dependency closure names them. See
   `guides/publishing_to_google_play.md`.
+
+### Changed
+
+- **Requires mob `~> 0.9.27`.** mob 0.9.26 fails every iOS release build
+  (MOB-504).
 
 ### Fixed
 
@@ -16,6 +23,10 @@
   reached the device, and App Store Connect asked for required-reason APIs
   (ITMS-91053) that the manifest already declared. Both are now copied to the
   bundle's root after `Info.plist` and before signing. Either may be absent.
+- **iOS dev builds dereference symlinked `ios/<lang>.lproj` directories.**
+  `NativeBuild.copy_bundle_resources!/1` copied a symlinked `.lproj` as a
+  dangling symlink inside simulator and physical-device `.app` bundles; it now
+  passes `dereference_symlinks: true`, matching `release_device.sh`'s `cp -RL`.
 - **`MIX_ENV=prod mix mob.release` ships what it compiled.** The release
   compiles into the current Mix env's build path (`_build/prod`), but several
   steps read `_build/dev`. On Android the exqlite staging matched nothing and
