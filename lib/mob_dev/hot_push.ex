@@ -155,11 +155,12 @@ defmodule MobDev.HotPush do
 
   @doc """
   Returns ebin directories for runtime deps only (no dev-only tooling).
-  Used by `Deployer` so the filesystem push matches the dist push scope.
+  Used by `Deployer` so the filesystem push matches the dist push scope, and by
+  `ReleaseAndroid` with `target: :android_release`.
   """
-  @spec runtime_beam_dirs() :: [String.t()]
-  def runtime_beam_dirs do
-    runtime = runtime_lib_names()
+  @spec runtime_beam_dirs(keyword()) :: [String.t()]
+  def runtime_beam_dirs(opts \\ []) do
+    runtime = runtime_lib_names(opts)
     project_app = to_string(Mix.Project.config()[:app])
 
     select_runtime_beam_dirs(
@@ -231,9 +232,28 @@ defmodule MobDev.HotPush do
   `runtime: false` (unless re-declared in `extra_applications`). Decides what
   gets pushed, and which deps `MobDev.Plugin.NifActivation` treats as device
   plugins.
+
+  A dep's `optional_applications` are followed like its other applications,
+  as `mix release` does: an optional app ships when it is compiled. On Android
+  release builds (`target: :android_release`), the apps named in `mob.exs`'s
+  `exclude_optional_apps` are not followed through an optional edge; each one
+  that is compiled and left out that way is logged. One that something requires
+  (not optionally) still ships. Development deploys/pushes and all iOS paths
+  ignore `exclude_optional_apps` and log once when it is set.
+
+  Options:
+
+    * `:target` - `:android_release` applies `exclude_optional_apps`. Every
+      other target (default `:dev`, `:ios`, `:ios_release`) ignores it and
+      retains all compiled optional applications.
+    * `:exclude_optional_apps` - explicit list to use instead of reading
+      `mob.exs` (only applied when `target: :android_release`).
+    * `:notify_ignored` - when `false`, suppresses the one-time notice on
+      non-`:android_release` targets (used by non-build inspections such as
+      `mix mob.doctor`). Defaults to `true`.
   """
-  @spec runtime_lib_names() :: MapSet.t(String.t())
-  def runtime_lib_names do
+  @spec runtime_lib_names(keyword()) :: MapSet.t(String.t())
+  def runtime_lib_names(opts \\ []) do
     config = Mix.Project.config()
     project_app = to_string(config[:app])
 
@@ -258,12 +278,181 @@ defmodule MobDev.HotPush do
     # first, then subtract the deps we know are dev-only or runtime: false.
     # project_app itself is excluded at the directory-selection step
     # (select_runtime_beam_dirs/4), where the stale-output concern lives.
-    expanded =
+    build_path = Mix.Project.build_path()
+    exclude = exclusions(opts)
+
+    optional_availability =
+      if Keyword.get(opts, :target, :dev) == :android_release,
+        do: {:compiled_or_bundled, MobDev.OtpAudit.bundled_runtime_libs()},
+        else: :all
+
+    {expanded, excluded} =
       direct
       |> MapSet.put(project_app)
-      |> expand_runtime_libs(Mix.Project.build_path())
+      |> runtime_closure(build_path, exclude, optional_availability)
 
+    report_exclusions(exclude, expanded, excluded, build_path)
     MapSet.difference(expanded, non_runtime_dep_names(config))
+  end
+
+  defp exclusions(opts) do
+    case Keyword.get(opts, :target, :dev) do
+      :android_release ->
+        if Keyword.has_key?(opts, :exclude_optional_apps) do
+          parse_exclude_optional_apps(Keyword.take(opts, [:exclude_optional_apps]))
+        else
+          exclude_optional_apps()
+        end
+
+      _other ->
+        maybe_notify_ignored_exclusions(opts)
+        []
+    end
+  end
+
+  defp maybe_notify_ignored_exclusions(opts) do
+    raw =
+      if Keyword.has_key?(opts, :exclude_optional_apps),
+        do: opts[:exclude_optional_apps],
+        else: MobDev.Config.load_mob_config()[:exclude_optional_apps]
+
+    if raw not in [nil, []] and Keyword.get(opts, :notify_ignored, true) do
+      say_once(
+        :ignored_exclusions,
+        "  exclude_optional_apps only applies to Android release builds " <>
+          "(mix mob.release --android); ignored here"
+      )
+    end
+
+    :ok
+  end
+
+  @doc false
+  # `mob.exs`'s `exclude_optional_apps` (including any `import_config` such as
+  # `mob.local.exs`), validated as strings. Uncached so edits to `mob.exs` or
+  # imported files take effect immediately in long-lived processes.
+  @spec exclude_optional_apps() :: [String.t()]
+  def exclude_optional_apps do
+    parse_exclude_optional_apps(MobDev.Config.load_mob_config())
+  end
+
+  @doc false
+  # `exclude_optional_apps` out of a loaded mob.exs `:mob_dev` config, as
+  # strings. Public for testing.
+  @spec parse_exclude_optional_apps(keyword()) :: [String.t()]
+  def parse_exclude_optional_apps(mob_config) do
+    case mob_config[:exclude_optional_apps] do
+      nil ->
+        []
+
+      apps when is_list(apps) ->
+        if Enum.all?(apps, &(is_atom(&1) or is_binary(&1))),
+          do: Enum.map(apps, &to_string/1),
+          else: bad_excluded_optional_apps!(apps)
+
+      other ->
+        bad_excluded_optional_apps!(other)
+    end
+  end
+
+  defp bad_excluded_optional_apps!(value) do
+    Mix.raise(
+      "mob.exs: exclude_optional_apps must be a list of application names, got: " <>
+        inspect(value)
+    )
+  end
+
+  @doc false
+  # Says, once per process, what each name of `exclude` did: left out (when
+  # it is compiled), still shipped because something requires it, or never
+  # met on an optional edge (a misspelled name, or not a dependency).
+  # `expanded` and `excluded` are runtime_closure/3's result. Public for
+  # testing.
+  @spec report_exclusions(
+          [String.t()],
+          MapSet.t(String.t()),
+          [{String.t(), [String.t()]}],
+          Path.t()
+        ) ::
+          :ok
+  def report_exclusions(exclude, expanded, excluded, build_path) do
+    left_out = Map.new(excluded)
+
+    for app <- exclude do
+      cond do
+        parents = left_out[app] ->
+          if File.dir?(Path.join([build_path, "lib", app, "ebin"])) or
+               MapSet.member?(MobDev.OtpAudit.bundled_runtime_libs(), app) do
+            say_once(
+              {:excluded, app},
+              "  #{app} left out of the runtime libs: optional for " <>
+                "#{Enum.join(parents, ", ")}, listed in mob.exs exclude_optional_apps"
+            )
+          end
+
+        MapSet.member?(expanded, app) ->
+          say_once(
+            {:excluded, app},
+            "  #{app} is listed in mob.exs exclude_optional_apps but still ships: " <>
+              "the project or another shipped app requires it"
+          )
+
+        true ->
+          say_once(
+            {:excluded, app},
+            [
+              :yellow,
+              "  mob.exs exclude_optional_apps: #{app} is not an optional dependency " <>
+                "of any shipped app (misspelled?)",
+              :reset
+            ]
+          )
+      end
+    end
+
+    :ok
+  end
+
+  defp say_once(what, message) do
+    key = {__MODULE__, :said, File.cwd!(), what}
+
+    unless Process.get(key) do
+      Process.put(key, true)
+      Mix.shell().info(message)
+    end
+
+    :ok
+  end
+
+  @doc false
+  # `seeds` and every lib they need, transitively, through the `.app` files
+  # under `build_path`, plus the apps of `exclude` left out because they were
+  # reached only through optional edges: `[{app, [parent, ...]}]`, sorted.
+  # Public for testing.
+  @spec runtime_closure(MapSet.t(String.t()), Path.t(), [String.t()]) ::
+          {MapSet.t(String.t()), [{String.t(), [String.t()]}]}
+  def runtime_closure(seeds, build_path, exclude) do
+    runtime_closure(seeds, build_path, exclude, :all)
+  end
+
+  defp runtime_closure(seeds, build_path, exclude, optional_availability) do
+    {libs, skipped} =
+      expand_runtime_libs(
+        seeds,
+        seeds,
+        build_path,
+        exclude,
+        optional_availability,
+        %{}
+      )
+
+    excluded =
+      skipped
+      |> Enum.reject(fn {app, _} -> MapSet.member?(libs, app) end)
+      |> Enum.map(fn {app, parents} -> {app, Enum.sort(parents)} end)
+      |> Enum.sort()
+
+    {libs, excluded}
   end
 
   # Names of direct deps explicitly marked `only: :dev`/`:test` or
@@ -303,24 +492,60 @@ defmodule MobDev.HotPush do
   end
 
   # Expand a set of lib names to include their transitive deps (`applications`
-  # and `included_applications`), by reading each lib's .app file in the active
-  # Mix build path.
-  defp expand_runtime_libs(libs, build_path) do
-    new_libs =
-      Enum.flat_map(libs, fn lib ->
-        case app_files(Path.join([build_path, "lib", lib, "ebin"])) do
-          [app_file | _] -> MobDev.OtpRequiredApps.app_dependencies(app_file)
-          [] -> []
-        end
+  # and `included_applications`), by reading each lib's .app file in the
+  # build path. `frontier` holds the libs not read yet; an optional edge to an
+  # app of `exclude` is recorded in `skipped` instead of followed.
+  defp expand_runtime_libs(
+         libs,
+         frontier,
+         build_path,
+         exclude,
+         optional_availability,
+         skipped
+       ) do
+    {reached, skipped} =
+      Enum.reduce(frontier, {[], skipped}, fn lib, {reached, skipped} ->
+        {required, optional} =
+          case app_files(Path.join([build_path, "lib", lib, "ebin"])) do
+            [app_file | _] -> MobDev.OtpRequiredApps.split_app_dependencies(app_file)
+            [] -> {[], []}
+          end
+
+        {excluded, candidates} = Enum.split_with(optional, &(&1 in exclude))
+
+        followed =
+          Enum.filter(candidates, fn app ->
+            optional_app_available?(app, build_path, optional_availability)
+          end)
+
+        skipped =
+          Enum.reduce(excluded, skipped, fn app, acc ->
+            Map.update(acc, app, [lib], &[lib | &1])
+          end)
+
+        {required ++ followed ++ reached, skipped}
       end)
-      |> MapSet.new()
-      |> MapSet.difference(libs)
+
+    new_libs = reached |> MapSet.new() |> MapSet.difference(libs)
 
     if MapSet.size(new_libs) == 0 do
-      libs
+      {libs, skipped}
     else
-      expand_runtime_libs(MapSet.union(libs, new_libs), build_path)
+      expand_runtime_libs(
+        MapSet.union(libs, new_libs),
+        new_libs,
+        build_path,
+        exclude,
+        optional_availability,
+        skipped
+      )
     end
+  end
+
+  defp optional_app_available?(_app, _build_path, :all), do: true
+
+  defp optional_app_available?(app, build_path, {:compiled_or_bundled, bundled}) do
+    MapSet.member?(bundled, app) or File.dir?(Path.join([build_path, "lib", app, "ebin"]))
   end
 
   defp beam_files(dir) do

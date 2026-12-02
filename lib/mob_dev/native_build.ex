@@ -249,10 +249,12 @@ defmodule MobDev.NativeBuild do
   before anything is compiled or bundled. Shared by `build_all/1` and the
   release pipelines (`MobDev.ReleaseAndroid.build_aab/1`,
   `MobDev.Release.build_ipa/1`), so a release never ships the plugin set of
-  whatever dev build last ran in the checkout (MOB-404).
+  whatever dev build last ran in the checkout (MOB-404). `opts` is forwarded to
+  `MobDev.Plugin.NifActivation.warn_inactive/1` so the inactive-NIF check
+  matches what the target actually ships.
   """
-  @spec prepare_plugin_build_state!() :: :ok
-  def prepare_plugin_build_state! do
+  @spec prepare_plugin_build_state!(keyword()) :: :ok
+  def prepare_plugin_build_state!(opts \\ []) do
     # Cross-plugin collisions (MOB-170) abort before anything is generated or
     # compiled — otherwise a duplicate NIF/view key fails deep in zig/Gradle or
     # one plugin's registration silently overwrites another's at runtime.
@@ -290,7 +292,7 @@ defmodule MobDev.NativeBuild do
     # A dep that ships a NIF but isn't in `config :mob, :plugins` builds clean
     # and boots clean — its on_load tolerates the missing NIF — and fails with
     # :nif_not_loaded at the first call (MOB-281). Name it and the config line.
-    MobDev.Plugin.NifActivation.warn_inactive()
+    MobDev.Plugin.NifActivation.warn_inactive(opts)
     :ok
   end
 
@@ -4834,7 +4836,7 @@ defmodule MobDev.NativeBuild do
              "ios-arm64",
              Path.join(app_path, "Frameworks")
            ),
-         :ok <- maybe_slim_otp_bundle(app_path, cfg),
+         :ok <- slim_ios_device_bundle(app_path, cfg),
          :ok <- embed_provisioning_profile(app_path, cfg[:ios_profile_uuid]),
          :ok <- codesign_ios_device_app(app_path, cfg, build_dir),
          :ok <- devicectl_install(udid, app_path) do
@@ -6264,7 +6266,7 @@ defmodule MobDev.NativeBuild do
   end
 
   @doc false
-  # Publish the --slim flag into MOB_SLIM so `maybe_slim_otp_bundle/2` (which
+  # Publish the --slim flag into MOB_SLIM so `slim_ios_device_bundle/2` (which
   # mirrors `release.ex`'s env-var gate) actually sees it. Before MOB-73 this
   # went into `Process.put(:mob_slim, ...)` and nothing consulted it — so
   # `mix mob.deploy --slim` was a silent no-op. Public-for-testing so the
@@ -6275,7 +6277,12 @@ defmodule MobDev.NativeBuild do
     :ok
   end
 
-  defp maybe_slim_otp_bundle(app_path, cfg) do
+  @doc false
+  # The physical-device build's in-place OTP slim step. Kept as one build
+  # edge so tests exercise the target-specific runtime closure the device
+  # pipeline actually uses.
+  @spec slim_ios_device_bundle(Path.t(), keyword()) :: :ok
+  def slim_ios_device_bundle(app_path, cfg) do
     if System.get_env("MOB_SLIM") == "1" do
       otp_bundle = Path.join(app_path, "otp")
       slim_opts = Keyword.get(cfg, :slim, [])
@@ -6288,7 +6295,7 @@ defmodule MobDev.NativeBuild do
         MobDev.OtpAudit.Slim.slim_bundle(otp_bundle,
           keep_libs: Keyword.get(slim_opts, :keep_libs, []),
           drop_libs: Keyword.get(slim_opts, :drop_libs, []),
-          required_libs: MobDev.OtpRequiredApps.for_project(otp_bundle),
+          required_libs: MobDev.OtpRequiredApps.for_project(otp_bundle, :ios),
           audit_input: audit_input,
           on_step: fn %{label: label, before_kb: before, after_kb: after_size} ->
             delta = before - after_size

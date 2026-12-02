@@ -222,6 +222,175 @@ defmodule MobDev.HotPushTest do
     end
   end
 
+  describe "runtime_lib_names/1 with exclude_optional_apps" do
+    # mint lists castore in optional_applications, but castore is not compiled
+    # in this build.
+    test "target: :android_release does not follow an unavailable optional app" do
+      refute MapSet.member?(
+               HotPush.runtime_lib_names(target: :android_release, exclude_optional_apps: []),
+               "castore"
+             )
+
+      ExUnit.CaptureIO.capture_io(fn ->
+        refute MapSet.member?(
+                 HotPush.runtime_lib_names(
+                   target: :android_release,
+                   exclude_optional_apps: ["castore"]
+                 ),
+                 "castore"
+               )
+      end)
+    end
+
+    test "default (:dev) and iOS targets ignore exclusions and say so once" do
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          assert MapSet.member?(
+                   HotPush.runtime_lib_names(exclude_optional_apps: ["castore"]),
+                   "castore"
+                 )
+
+          assert MapSet.member?(
+                   HotPush.runtime_lib_names(target: :ios, exclude_optional_apps: ["castore"]),
+                   "castore"
+                 )
+
+          assert MapSet.member?(
+                   HotPush.runtime_lib_names(
+                     target: :ios_release,
+                     exclude_optional_apps: ["castore"]
+                   ),
+                   "castore"
+                 )
+        end)
+
+      assert [line] = String.split(out, "\n", trim: true)
+      assert line =~ "exclude_optional_apps only applies to Android release builds"
+    end
+  end
+
+  describe "parse_exclude_optional_apps/1" do
+    test "is [] without the key" do
+      assert HotPush.parse_exclude_optional_apps([]) == []
+    end
+
+    test "takes atoms and strings" do
+      assert HotPush.parse_exclude_optional_apps(exclude_optional_apps: [:igniter, "sourceror"]) ==
+               ["igniter", "sourceror"]
+    end
+
+    test "raises on anything else" do
+      for bad <- [:igniter, "igniter", [:igniter, 1], %{}] do
+        assert_raise Mix.Error, ~r/exclude_optional_apps must be a list/, fn ->
+          HotPush.parse_exclude_optional_apps(exclude_optional_apps: bad)
+        end
+      end
+    end
+  end
+
+  describe "runtime_closure/3 (optional applications)" do
+    @describetag :tmp_dir
+
+    # phoenix's shape: jason and bandit are optional applications.
+    setup %{tmp_dir: build} do
+      write_app(build, "my_app", applications: ~w(kernel phoenix gettext_sigils)a)
+
+      write_app(build, "phoenix",
+        applications: ~w(kernel jason bandit)a,
+        optional_applications: ~w(jason bandit)a
+      )
+
+      write_app(build, "gettext_sigils",
+        applications: ~w(kernel igniter)a,
+        optional_applications: ~w(igniter)a
+      )
+
+      write_app(build, "jason", applications: ~w(kernel)a)
+      write_app(build, "igniter", applications: ~w(kernel sourceror)a)
+      write_app(build, "sourceror", applications: ~w(kernel)a)
+      :ok
+    end
+
+    test "follows optional applications, as mix release does", %{tmp_dir: build} do
+      # An app that calls Jason without declaring it (ecto_sqlite3) relies on
+      # this: jason ships because phoenix lists it.
+      assert {libs, []} = HotPush.runtime_closure(MapSet.new(["my_app"]), build, [])
+
+      for app <- ~w(my_app phoenix jason bandit gettext_sigils igniter sourceror) do
+        assert MapSet.member?(libs, app), "#{app} should ship"
+      end
+    end
+
+    test "leaves out an excluded optional app and what only it needs", %{tmp_dir: build} do
+      assert {libs, excluded} =
+               HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["igniter"])
+
+      refute MapSet.member?(libs, "igniter")
+      refute MapSet.member?(libs, "sourceror")
+      assert MapSet.member?(libs, "jason")
+      assert excluded == [{"igniter", ["gettext_sigils"]}]
+    end
+
+    test "still ships an excluded app that something requires", %{tmp_dir: build} do
+      write_app(build, "my_app", applications: ~w(kernel phoenix gettext_sigils jason)a)
+
+      assert {libs, []} =
+               HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+
+      assert MapSet.member?(libs, "jason")
+    end
+
+    test "ships an excluded app required in a later round", %{tmp_dir: build} do
+      # phoenix lists jason as optional (round 1); a lib reached in round 2
+      # requires it.
+      write_app(build, "gettext_sigils", applications: ~w(kernel json_user)a)
+      write_app(build, "json_user", applications: ~w(kernel jason)a)
+
+      assert {libs, []} =
+               HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+
+      assert MapSet.member?(libs, "jason")
+    end
+
+    test "reports each excluded app once per process", %{tmp_dir: build} do
+      {libs, excluded} =
+        HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["igniter", "jason"])
+
+      report = fn ->
+        HotPush.report_exclusions(["igniter", "jason", "ignitor"], libs, excluded, build)
+      end
+
+      out = ExUnit.CaptureIO.capture_io(report)
+
+      assert out =~
+               "igniter left out of the runtime libs: optional for gettext_sigils, " <>
+                 "listed in mob.exs exclude_optional_apps"
+
+      assert out =~ "jason left out of the runtime libs: optional for phoenix"
+      assert out =~ "ignitor is not an optional dependency of any shipped app (misspelled?)"
+      assert ExUnit.CaptureIO.capture_io(report) == ""
+    end
+
+    test "says an excluded app that is required still ships", %{tmp_dir: build} do
+      write_app(build, "my_app", applications: ~w(kernel phoenix jason)a)
+      {libs, excluded} = HotPush.runtime_closure(MapSet.new(["my_app"]), build, ["jason"])
+
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          HotPush.report_exclusions(["jason"], libs, excluded, build)
+        end)
+
+      assert out =~ "jason is listed in mob.exs exclude_optional_apps but still ships"
+    end
+
+    defp write_app(build, name, props) do
+      ebin = Path.join([build, "lib", name, "ebin"])
+      File.mkdir_p!(ebin)
+      term = {:application, String.to_atom(name), [{:vsn, ~c"1.0.0"} | props]}
+      File.write!(Path.join(ebin, "#{name}.app"), :io_lib.format("~p.~n", [term]))
+    end
+  end
+
   describe "unclaimed_nodes/3 (MOB-330)" do
     test "a watcher's cached node is dropped once another session claims its device" do
       held = %MobDev.Device{

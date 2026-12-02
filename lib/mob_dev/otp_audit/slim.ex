@@ -158,7 +158,7 @@ defmodule MobDev.OtpAudit.Slim do
       Higher precedence than the guardrail: a user can `:drop_libs`
       a lib that's in `always_keep_libs/0` if they really mean it.
     * `:required_libs` — names the app's runtime dependency closure
-      needs (`MobDev.OtpRequiredApps.for_project/1`). Never stripped by
+      needs (`MobDev.OtpRequiredApps.for_project/2`). Never stripped by
       the baseline or the audit: starting an app whose `.app` lists a
       missing lib fails on the device.
     * `:audit_input` — `MobDev.OtpAudit.report/0` to expand the strip

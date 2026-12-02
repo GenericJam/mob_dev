@@ -91,6 +91,15 @@ defmodule MobDev.OtpAudit do
   # the foreign-app set.
   @elixir_shipped_libs ~w(elixir eex ex_unit iex logger mix)
 
+  @doc false
+  # Names of OTP and Elixir applications that legitimately live under an OTP
+  # runtime's `lib/` directory. Shared with `ReleaseAndroid` so staging cleanup
+  # never mistakes an OTP/Elixir application for a third-party Mix dep.
+  @spec bundled_runtime_libs() :: MapSet.t(String.t())
+  def bundled_runtime_libs do
+    MapSet.new(@otp_shipped_libs ++ @elixir_shipped_libs)
+  end
+
   @doc """
   Run the audit. `otp_root` is the directory containing `lib/` and `erts-*/`
   (typically the runtime tree extracted into the app bundle, or the cache
@@ -379,8 +388,7 @@ defmodule MobDev.OtpAudit do
       project_deps
       |> Enum.map(&to_string/1)
       |> MapSet.new()
-      |> MapSet.union(MapSet.new(@otp_shipped_libs))
-      |> MapSet.union(MapSet.new(@elixir_shipped_libs))
+      |> MapSet.union(bundled_runtime_libs())
       |> then(fn s -> if app_str, do: MapSet.put(s, app_str), else: s end)
 
     fn lib ->

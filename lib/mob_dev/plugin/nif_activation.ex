@@ -55,7 +55,7 @@ defmodule MobDev.Plugin.NifActivation do
   @doc """
   Device-runtime deps that ship a manifest declaring at least one NIF but are
   not in `activated`. `runtime` is the set of dep names that ship to the device
-  (`MobDev.HotPush.runtime_lib_names/0`): an `only: :dev` or `runtime: false`
+  (`MobDev.HotPush.runtime_lib_names/1`): an `only: :dev` or `runtime: false`
   dep never reaches the app, so activating it would fix nothing. Tier-0
   plugins (no manifest), manifests without `nifs:`, and activated plugins are
   never flagged. Sorted.
@@ -280,10 +280,15 @@ defmodule MobDev.Plugin.NifActivation do
   @spec activated() :: [atom()]
   def activated, do: Enum.filter(List.wrap(MobDev.Plugin.activated_names()), &is_atom/1)
 
-  @doc "`inactive_nif_plugins/3` for this project, against the activated plugins."
-  @spec inactive_nif_plugins([atom()]) :: [atom()]
-  def inactive_nif_plugins(activated) do
-    inactive_nif_plugins(dep_manifests(), activated, MobDev.HotPush.runtime_lib_names())
+  @doc """
+  `inactive_nif_plugins/3` for this project, against the activated plugins.
+  `opts` is forwarded to `MobDev.HotPush.runtime_lib_names/1` so each caller
+  checks the runtime set its target actually ships.
+  """
+  @spec inactive_nif_plugins([atom()], keyword()) :: [atom()]
+  def inactive_nif_plugins(activated, opts \\ []) do
+    runtime = MobDev.HotPush.runtime_lib_names(opts)
+    inactive_nif_plugins(dep_manifests(), activated, runtime)
   end
 
   @doc "Where the native-build record lives: under `Mix.Project.build_path/0`."
@@ -338,11 +343,11 @@ defmodule MobDev.Plugin.NifActivation do
   end
 
   @doc "Prints `inactive_warning/2` for this project, if any."
-  @spec warn_inactive() :: :ok
-  def warn_inactive do
+  @spec warn_inactive(keyword()) :: :ok
+  def warn_inactive(opts \\ []) do
     activated = activated()
 
-    case activated |> inactive_nif_plugins() |> inactive_warning(activated) do
+    case activated |> inactive_nif_plugins(opts) |> inactive_warning(activated) do
       nil -> :ok
       msg -> IO.puts(msg)
     end

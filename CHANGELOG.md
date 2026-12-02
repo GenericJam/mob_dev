@@ -1,5 +1,27 @@
 ## [Unreleased]
 
+### Added
+
+- **`exclude_optional_apps` in `mob.exs` (Android release).** Deploys and
+  releases ship a dependency's `optional_applications` whenever they are
+  compiled, as `mix release` does, and that default doesn't change. Under
+  `MIX_ENV=prod` with `mob_dev` in `:prod`, that also ships `mob_dev`'s own
+  tools through optional edges (`igniter` and `sourceror` through
+  `gettext_sigils`). On `mix mob.release --android`, the apps named in
+  `exclude_optional_apps` are not followed through an optional edge, and each
+  one dropped that way is printed. One that something requires still ships,
+  and a name that is never an optional dependency is flagged. The Android
+  release also prunes non-OTP staged apps (`pythonx`, `nx_eigen`, `fine`,
+  `exqlite`) from its `otp.zip` staging copy when the release closure doesn't
+  include them, even when left over in the shared OTP cache without a current
+  `_build` directory. Optional edges only retain current compiled apps (or
+  bundled OTP apps), and the same exclusion-aware closure drives staging and
+  final slimming, including `--no-slim`; required roots and NxEigen's implicit
+  `fine` companion remain protected.
+  Development deploys, hot pushes, watchers and all iOS builds ignore the key,
+  retaining every compiled runtime app, and print once when it is set. See
+  "Which dependencies ship to the device" in the README.
+
 ## [0.7.35] - 2026-12-01
 
 ### Added

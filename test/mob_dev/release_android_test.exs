@@ -115,6 +115,51 @@ defmodule MobDev.ReleaseAndroidTest do
     end
   end
 
+  describe "prune_staged_apps!/3" do
+    @describetag :tmp_dir
+
+    test "removes unshipped non-OTP staged libs without needing a _build dir, keeping OTP libs",
+         %{tmp_dir: dir} do
+      staging = Path.join(dir, "staging")
+
+      # pythonx, nx_eigen, fine: staged into shared OTP cache, absent from _build.
+      # jason: shipped runtime app. inets, kernel, elixir: OTP/Elixir bundled libs.
+      for lib <-
+            ~w(pythonx-0.4.7 nx_eigen-1.2.3 fine-0.5.0 jason-1.4.4 inets-9.3.2 kernel-11.0 elixir) do
+        File.mkdir_p!(Path.join([staging, "lib", lib, "ebin"]))
+      end
+
+      assert :ok =
+               ReleaseAndroid.prune_staged_apps!(
+                 staging,
+                 MapSet.new(~w(my_app jason)),
+                 ~w(pythonx nx_eigen)
+               )
+
+      assert staging |> Path.join("lib") |> File.ls!() |> Enum.sort() ==
+               ~w(elixir inets-9.3.2 jason-1.4.4 kernel-11.0)
+    end
+
+    test "retains nx_eigen's fine companion when nx_eigen ships, even when fine is listed",
+         %{tmp_dir: dir} do
+      staging = Path.join(dir, "staging")
+
+      for lib <- ~w(nx_eigen-1.2.3 fine-0.5.0 pythonx-0.4.7 kernel-11.0) do
+        File.mkdir_p!(Path.join([staging, "lib", lib, "ebin"]))
+      end
+
+      assert :ok =
+               ReleaseAndroid.prune_staged_apps!(
+                 staging,
+                 MapSet.new(~w(my_app nx_eigen)),
+                 ~w(fine pythonx)
+               )
+
+      assert staging |> Path.join("lib") |> File.ls!() |> Enum.sort() ==
+               ~w(fine-0.5.0 kernel-11.0 nx_eigen-1.2.3)
+    end
+  end
+
   describe "build_zip/5" do
     @describetag :tmp_dir
 
@@ -178,6 +223,137 @@ defmodule MobDev.ReleaseAndroidTest do
 
       assert File.ls!(tmp_dir) == []
     end
+
+    test "excludes stale cached OTP apps and compiled optional apps, drops unneeded OTP deps, and leaves shared cache intact",
+         %{tmp_dir: dir} do
+      otp = build_shared_cached_otp(dir)
+
+      listing =
+        run_project_stage_and_zip(dir, :rel_excl, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :carrier],
+          carrier_optional: [:pythonx, :opt_tool],
+          mob_exs:
+            "import Config\nconfig :mob_dev, exclude_optional_apps: [:pythonx, :opt_tool]\n"
+        )
+
+      assert listing =~ "rel_excl/Elixir.RelExcl.beam"
+      refute listing =~ "lib/pythonx-0.5.1/"
+      refute listing =~ "Elixir.OptTool.beam"
+      refute listing =~ "lib/inets-9.8.1/"
+      assert File.dir?(Path.join(otp, "lib/pythonx-0.5.1"))
+    end
+
+    test "prunes cross-project or removed apps from shared cache even without exclude_optional_apps",
+         %{tmp_dir: dir} do
+      otp = build_shared_cached_otp(dir)
+
+      listing =
+        run_project_stage_and_zip(dir, :rel_clean, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :carrier],
+          carrier_optional: [],
+          mob_exs: "import Config\n"
+        )
+
+      refute listing =~ "lib/pythonx-0.5.1/"
+      refute listing =~ "lib/nx_eigen-1.2.3/"
+      refute listing =~ "lib/fine-0.5.0/"
+      refute listing =~ "lib/inets-9.8.1/"
+      assert File.dir?(Path.join(otp, "lib/nx_eigen-1.2.3"))
+    end
+
+    test "required-edge override retains excluded apps and the OTP libs they need", %{
+      tmp_dir: dir
+    } do
+      otp = build_shared_cached_otp(dir)
+
+      listing =
+        run_project_stage_and_zip(dir, :rel_req, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :carrier, :pythonx, :opt_tool],
+          carrier_optional: [:pythonx, :opt_tool],
+          mob_exs:
+            "import Config\nconfig :mob_dev, exclude_optional_apps: [:pythonx, :opt_tool]\n"
+        )
+
+      assert listing =~ "lib/pythonx-0.5.1/ebin/pythonx.app"
+      assert listing =~ "rel_req/Elixir.OptTool.beam"
+      assert listing =~ "lib/inets-9.8.1/ebin/inets.app"
+    end
+
+    test "default keeps compiled optional apps but not stale cached optional apps", %{
+      tmp_dir: dir
+    } do
+      otp = build_shared_cached_otp(dir)
+
+      listing =
+        run_project_stage_and_zip(dir, :rel_def, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :carrier],
+          carrier_optional: [:pythonx, :opt_tool],
+          mob_exs: "import Config\n"
+        )
+
+      refute listing =~ "lib/pythonx-0.5.1/ebin/pythonx.app"
+      assert listing =~ "rel_def/Elixir.OptTool.beam"
+      assert listing =~ "lib/inets-9.8.1/ebin/inets.app"
+    end
+
+    test "no-slim still removes an excluded optional OTP app", %{tmp_dir: dir} do
+      otp = build_shared_cached_otp(dir)
+
+      listing =
+        run_project_stage_and_zip(dir, :rel_no_slim_excl, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :carrier],
+          carrier_optional: [:inets],
+          slim: false,
+          mob_exs: "import Config\nconfig :mob_dev, exclude_optional_apps: [:inets]\n"
+        )
+
+      refute listing =~ "lib/inets-9.8.1/"
+      assert listing =~ "lib/kernel-11.0/"
+      assert listing =~ "lib/stdlib-8.1/"
+    end
+
+    test "a required OTP root survives exclusion with no-slim", %{tmp_dir: dir} do
+      otp = build_shared_cached_otp(dir)
+
+      listing =
+        run_project_stage_and_zip(dir, :rel_no_slim_req, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :carrier, :inets],
+          carrier_optional: [:inets],
+          slim: false,
+          mob_exs: "import Config\nconfig :mob_dev, exclude_optional_apps: [:inets]\n"
+        )
+
+      assert listing =~ "lib/inets-9.8.1/ebin/inets.app"
+    end
+
+    test "nx_eigen keeps its implicit fine companion even when fine is listed", %{
+      tmp_dir: dir
+    } do
+      otp = build_shared_cached_otp(dir)
+
+      listing =
+        run_project_stage_and_zip(dir, :rel_nx_fine, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :nx_eigen],
+          carrier_optional: [],
+          mob_exs: "import Config\nconfig :mob_dev, exclude_optional_apps: [:fine]\n"
+        )
+
+      assert listing =~ "lib/nx_eigen-1.2.3/ebin/nx_eigen.app"
+      assert listing =~ "lib/fine-0.5.0/ebin/fine.app"
+    end
+
+    test "does not mask a missing compiled exqlite dep with the cached OTP copy", %{tmp_dir: dir} do
+      otp = build_shared_cached_otp(dir)
+      write_otp_app(otp, "exqlite", "0.36.0", [:kernel])
+
+      assert_raise Mix.Error, ~r/exqlite is a runtime dependency/, fn ->
+        run_project_stage_and_zip(dir, :rel_exq, otp,
+          root_apps: [:kernel, :stdlib, :elixir, :exqlite],
+          carrier_optional: [],
+          mob_exs: "import Config\n"
+        )
+      end
+    end
   end
 
   defp fake_otp_tree(dir) do
@@ -200,4 +376,139 @@ defmodule MobDev.ReleaseAndroidTest do
 
   defp restore_env(name, nil), do: System.delete_env(name)
   defp restore_env(name, value), do: System.put_env(name, value)
+
+  # Shared cached OTP tree carrying OTP/Elixir libs plus stale non-OTP libs
+  # (`pythonx`, `nx_eigen`, `fine`) that have NO directory under `_build`.
+  defp build_shared_cached_otp(dir) do
+    otp = Path.join(dir, "shared_otp_cache")
+    File.mkdir_p!(Path.join(otp, "erts-17.1.1/lib"))
+
+    write_otp_app(otp, "kernel", "11.0", [])
+    write_otp_app(otp, "stdlib", "8.1", [:kernel])
+    write_otp_app(otp, "inets", "9.8.1", [:kernel, :stdlib])
+    write_otp_app(otp, "pythonx", "0.5.1", [:kernel, :stdlib, :inets])
+    write_otp_app(otp, "nx_eigen", "1.2.3", [:kernel, :stdlib])
+    write_otp_app(otp, "fine", "0.5.0", [:kernel, :stdlib])
+
+    elixir_ebin = Path.join(otp, "lib/elixir/ebin")
+    File.mkdir_p!(elixir_ebin)
+    File.write!(Path.join(elixir_ebin, "elixir.app"), ~s|{application,elixir,[{vsn,"1.20.1"}]}.|)
+    File.write!(Path.join(elixir_ebin, "elixir.beam"), valid_beam(:elixir_stub))
+
+    otp
+  end
+
+  defp write_otp_app(otp, name, vsn, apps) do
+    ebin = Path.join(otp, "lib/#{name}-#{vsn}/ebin")
+    File.mkdir_p!(ebin)
+
+    term =
+      {:application, String.to_atom(name), [vsn: String.to_charlist(vsn), applications: apps]}
+
+    File.write!(Path.join(ebin, "#{name}.app"), :io_lib.format("~p.~n", [term]))
+    File.write!(Path.join(ebin, "#{name}_mod.beam"), valid_beam(:"#{name}_mod"))
+  end
+
+  defp run_project_stage_and_zip(dir, app_atom, otp, opts) do
+    project = Path.join(dir, Atom.to_string(app_atom))
+    tmp = Path.join(dir, "tmp_#{app_atom}")
+    build = Path.join(project, "_build/prod")
+    compile_path = Path.join([build, "lib", Atom.to_string(app_atom), "ebin"])
+    carrier_dir = Path.join(project, "deps/carrier")
+    File.mkdir_p!(tmp)
+    File.mkdir_p!(carrier_dir)
+
+    File.write!(Path.join(carrier_dir, "mix.exs"), """
+    defmodule Carrier.MixProject do
+      use Mix.Project
+      def project, do: [app: :carrier, version: "0.1.0"]
+    end
+    """)
+
+    camel = app_atom |> Atom.to_string() |> Macro.camelize()
+
+    File.write!(Path.join(project, "mix.exs"), """
+    defmodule #{camel}.MixProject do
+      use Mix.Project
+      def project do
+        [
+          app: #{inspect(app_atom)},
+          version: "0.1.0",
+          deps: [{:carrier, path: "deps/carrier"}]
+        ]
+      end
+    end
+    """)
+
+    File.write!(Path.join(project, "mob.exs"), Keyword.fetch!(opts, :mob_exs))
+
+    write_build_app(
+      compile_path,
+      Atom.to_string(app_atom),
+      :"Elixir.#{camel}",
+      applications: Keyword.fetch!(opts, :root_apps)
+    )
+
+    optional = Keyword.fetch!(opts, :carrier_optional)
+
+    write_build_app(
+      Path.join(build, "lib/carrier/ebin"),
+      "carrier",
+      Elixir.Carrier,
+      applications: [:kernel | optional],
+      optional_applications: optional
+    )
+
+    # `opt_tool` IS compiled in `_build` (unlike `pythonx`, which lives only in
+    # the shared OTP cache) and requires `inets`.
+    write_build_app(
+      Path.join(build, "lib/opt_tool/ebin"),
+      "opt_tool",
+      Elixir.OptTool,
+      applications: [:kernel, :inets]
+    )
+
+    previous = System.get_env("MIX_BUILD_PATH")
+
+    try do
+      Mix.ProjectStack.on_clean_slate(fn ->
+        Mix.Project.in_project(app_atom, project, fn _ ->
+          System.put_env("MIX_BUILD_PATH", build)
+
+          ExUnit.CaptureIO.capture_io(fn ->
+            assert {:ok, _info} =
+                     ReleaseAndroid.stage_and_zip(
+                       otp,
+                       Atom.to_string(app_atom),
+                       Keyword.get(opts, :slim, true),
+                       [],
+                       tmp
+                     )
+          end)
+
+          zip_listing(ReleaseAndroid.otp_zip_path())
+        end)
+      end)
+    after
+      restore_env("MIX_BUILD_PATH", previous)
+    end
+  end
+
+  defp write_build_app(ebin, name, mod, props) do
+    File.mkdir_p!(ebin)
+    term = {:application, String.to_atom(name), [{:vsn, ~c"0.1.0"} | props]}
+    File.write!(Path.join(ebin, "#{name}.app"), :io_lib.format("~p.~n", [term]))
+    File.write!(Path.join(ebin, "#{mod}.beam"), valid_beam(mod))
+  end
+
+  defp valid_beam(module) do
+    forms = [
+      {:attribute, 1, :module, module},
+      {:attribute, 2, :export, [{:ok, 0}]},
+      {:function, 3, :ok, 0, [{:clause, 3, [], [], [{:atom, 3, :ok}]}]}
+    ]
+
+    {:ok, ^module, binary} = :compile.forms(forms, [:debug_info])
+    binary
+  end
 end

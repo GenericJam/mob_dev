@@ -1152,6 +1152,49 @@ dependencies that uses it at compile time, which for `mob` includes each
 plugin's `~MOB` screens and `use Mob.Screen` modules (mob_camera,
 mob_location, ...). That is Mix doing its job, not something mob_dev can skip.
 
+### Which dependencies ship to the device
+
+Hot pushes (`mix mob.deploy`) and Android native builds and releases ship one
+set of libs, which also decides the OTP libs a slim pass keeps (on iOS too):
+the project's dependencies that are neither `only: :dev` nor `runtime: false`
+(unless re-declared in `extra_applications`), and everything their `.app`
+files list in `applications` and `included_applications`, transitively. As
+with `mix release`, that includes a dependency's `optional_applications`
+whenever they are compiled. An app that calls `Jason` without declaring it
+works because Phoenix lists `jason` as optional. iOS native builds and
+releases copy every compiled BEAM instead.
+
+An Android release built under `MIX_ENV=prod` with `mob_dev` in `:prod`
+compiles `mob_dev`'s tools too, and they ship through those optional edges
+(`igniter` and `sourceror` through `gettext_sigils`, for one). To leave such
+apps out of `mix mob.release --android`, name them in `mob.exs` (or an
+imported `mob.local.exs`):
+
+```elixir
+config :mob_dev,
+  exclude_optional_apps: [:igniter, :sourceror]
+```
+
+On `mix mob.release --android`, an app listed there is not followed through an
+optional edge, so neither is what only it needs, and each one dropped that way
+is printed once per command: `igniter left out of the runtime libs: optional
+for gettext_sigils, listed in mob.exs exclude_optional_apps`. It is kept if
+something requires it (not optionally) or the project depends on it, and that
+is printed too, as is a name that is never an optional dependency (a typo).
+The Android release also prunes non-OTP apps staged into the shared OTP cache
+(`pythonx`, `nx_eigen`, `fine`) from its staging copy when the release closure
+does not include them, so neither they nor OTP libs only they needed (`inets`)
+ship in `otp.zip`. A stale cached app absent from the current build is not
+retained merely because a compiled app lists it optionally. Exclusions also
+apply to optional OTP apps with `--no-slim`; required roots and the implicit
+`fine` companion of a shipped NxEigen remain. Leave out only apps the device
+never calls: one that is called anyway fails with `UndefinedFunctionError`.
+
+`exclude_optional_apps` applies **only** to `mix mob.release --android`.
+Development deploys (`mix mob.deploy`), hot pushes (`mix mob.push`, `mix
+mob.watch`, `mob.server`) and all iOS builds and releases ignore it, keep
+every compiled runtime app, and print once per process when the key is set.
+
 ### Application config on the device
 
 Mob apps don't boot as an OTP release, so nothing loads `config/*.exs` on the
