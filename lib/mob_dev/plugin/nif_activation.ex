@@ -280,13 +280,14 @@ defmodule MobDev.Plugin.NifActivation do
   @spec activated() :: [atom()]
   def activated, do: Enum.filter(List.wrap(MobDev.Plugin.activated_names()), &is_atom/1)
 
-  @doc "`inactive_nif_plugins/3` for this project, against the activated plugins."
-  @spec inactive_nif_plugins([atom()]) :: [atom()]
-  def inactive_nif_plugins(activated) do
-    # Every compiled app, exclude_optional_apps ignored: this runs in the
-    # native-build prep shared by both platforms, and iOS ships the excluded
-    # apps' BEAMs too, so an inactive NIF among them must still be named.
-    runtime = MobDev.HotPush.runtime_lib_names(exclude_optional_apps: [])
+  @doc """
+  `inactive_nif_plugins/3` for this project, against the activated plugins.
+  `opts` is forwarded to `MobDev.HotPush.runtime_lib_names/1` so each caller
+  checks the runtime set its target actually ships.
+  """
+  @spec inactive_nif_plugins([atom()], keyword()) :: [atom()]
+  def inactive_nif_plugins(activated, opts \\ []) do
+    runtime = MobDev.HotPush.runtime_lib_names(opts)
     inactive_nif_plugins(dep_manifests(), activated, runtime)
   end
 
@@ -342,11 +343,11 @@ defmodule MobDev.Plugin.NifActivation do
   end
 
   @doc "Prints `inactive_warning/2` for this project, if any."
-  @spec warn_inactive() :: :ok
-  def warn_inactive do
+  @spec warn_inactive(keyword()) :: :ok
+  def warn_inactive(opts \\ []) do
     activated = activated()
 
-    case activated |> inactive_nif_plugins() |> inactive_warning(activated) do
+    case activated |> inactive_nif_plugins(opts) |> inactive_warning(activated) do
       nil -> :ok
       msg -> IO.puts(msg)
     end

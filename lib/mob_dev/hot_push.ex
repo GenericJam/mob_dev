@@ -155,11 +155,12 @@ defmodule MobDev.HotPush do
 
   @doc """
   Returns ebin directories for runtime deps only (no dev-only tooling).
-  Used by `Deployer` so the filesystem push matches the dist push scope.
+  Used by `Deployer` so the filesystem push matches the dist push scope, and by
+  `ReleaseAndroid` with `target: :android_release`.
   """
-  @spec runtime_beam_dirs() :: [String.t()]
-  def runtime_beam_dirs do
-    runtime = runtime_lib_names()
+  @spec runtime_beam_dirs(keyword()) :: [String.t()]
+  def runtime_beam_dirs(opts \\ []) do
+    runtime = runtime_lib_names(opts)
     project_app = to_string(Mix.Project.config()[:app])
 
     select_runtime_beam_dirs(
@@ -233,17 +234,23 @@ defmodule MobDev.HotPush do
   plugins.
 
   A dep's `optional_applications` are followed like its other applications,
-  as `mix release` does: an optional app ships when it is compiled. The apps
-  named in `mob.exs`'s `exclude_optional_apps` are not followed through an
-  optional edge; each one that is compiled and left out that way is logged.
-  One that something requires (not optionally) still ships.
+  as `mix release` does: an optional app ships when it is compiled. On Android
+  release builds (`target: :android_release`), the apps named in `mob.exs`'s
+  `exclude_optional_apps` are not followed through an optional edge; each one
+  that is compiled and left out that way is logged. One that something requires
+  (not optionally) still ships. Development deploys/pushes and all iOS paths
+  ignore `exclude_optional_apps` and log once when it is set.
 
   Options:
 
-    * `:platform` - `:ios` ignores `exclude_optional_apps`. iOS builds copy
-      every compiled `ebin`, so the libs a slim pass keeps must cover the
-      excluded apps too. Anything else (the default, `:any`) applies it.
-    * `:exclude_optional_apps` - the list to use instead of `mob.exs`'s.
+    * `:target` - `:android_release` applies `exclude_optional_apps`. Every
+      other target (default `:dev`, `:ios`, `:ios_release`) ignores it and
+      retains all compiled optional applications.
+    * `:exclude_optional_apps` - explicit list to use instead of reading
+      `mob.exs` (only applied when `target: :android_release`).
+    * `:notify_ignored` - when `false`, suppresses the one-time notice on
+      non-`:android_release` targets (used by non-build inspections such as
+      `mix mob.doctor`). Defaults to `true`.
   """
   @spec runtime_lib_names(keyword()) :: MapSet.t(String.t())
   def runtime_lib_names(opts \\ []) do
@@ -274,60 +281,59 @@ defmodule MobDev.HotPush do
     build_path = Mix.Project.build_path()
     exclude = exclusions(opts)
 
+    optional_availability =
+      if Keyword.get(opts, :target, :dev) == :android_release,
+        do: {:compiled_or_bundled, MobDev.OtpAudit.bundled_runtime_libs()},
+        else: :all
+
     {expanded, excluded} =
       direct
       |> MapSet.put(project_app)
-      |> runtime_closure(build_path, exclude)
+      |> runtime_closure(build_path, exclude, optional_availability)
 
     report_exclusions(exclude, expanded, excluded, build_path)
     MapSet.difference(expanded, non_runtime_dep_names(config))
   end
 
   defp exclusions(opts) do
-    configured = Keyword.get_lazy(opts, :exclude_optional_apps, &exclude_optional_apps/0)
-
-    case Keyword.get(opts, :platform, :any) do
-      :ios ->
-        if configured != [] do
-          say_once(
-            :ios_exclusions,
-            "  exclude_optional_apps does not apply to iOS builds: every compiled app ships"
-          )
+    case Keyword.get(opts, :target, :dev) do
+      :android_release ->
+        if Keyword.has_key?(opts, :exclude_optional_apps) do
+          parse_exclude_optional_apps(Keyword.take(opts, [:exclude_optional_apps]))
+        else
+          exclude_optional_apps()
         end
 
+      _other ->
+        maybe_notify_ignored_exclusions(opts)
         []
-
-      _ ->
-        configured
     end
   end
 
+  defp maybe_notify_ignored_exclusions(opts) do
+    raw =
+      if Keyword.has_key?(opts, :exclude_optional_apps),
+        do: opts[:exclude_optional_apps],
+        else: MobDev.Config.load_mob_config()[:exclude_optional_apps]
+
+    if raw not in [nil, []] and Keyword.get(opts, :notify_ignored, true) do
+      say_once(
+        :ignored_exclusions,
+        "  exclude_optional_apps only applies to Android release builds " <>
+          "(mix mob.release --android); ignored here"
+      )
+    end
+
+    :ok
+  end
+
   @doc false
-  # mob.exs's `exclude_optional_apps`, as strings. runtime_lib_names/1 runs
-  # several times per command (pushes, NIF activation, release closures), so
-  # the evaluated value is cached in the process, keyed on the file's
-  # contents: long-lived commands (mob.watch, mob.server) see an edit at the
-  # next call without evaluating mob.exs each time.
+  # `mob.exs`'s `exclude_optional_apps` (including any `import_config` such as
+  # `mob.local.exs`), validated as strings. Uncached so edits to `mob.exs` or
+  # imported files take effect immediately in long-lived processes.
   @spec exclude_optional_apps() :: [String.t()]
   def exclude_optional_apps do
-    path = Path.join(File.cwd!(), "mob.exs")
-    key = {__MODULE__, :exclude_optional_apps, path}
-
-    digest =
-      case File.read(path) do
-        {:ok, text} -> :erlang.md5(text)
-        {:error, _} -> nil
-      end
-
-    case Process.get(key) do
-      {^digest, apps} ->
-        apps
-
-      _ ->
-        apps = parse_exclude_optional_apps(MobDev.Config.load_mob_config())
-        Process.put(key, {digest, apps})
-        apps
-    end
+    parse_exclude_optional_apps(MobDev.Config.load_mob_config())
   end
 
   @doc false
@@ -375,7 +381,8 @@ defmodule MobDev.HotPush do
     for app <- exclude do
       cond do
         parents = left_out[app] ->
-          if File.dir?(Path.join([build_path, "lib", app, "ebin"])) do
+          if File.dir?(Path.join([build_path, "lib", app, "ebin"])) or
+               MapSet.member?(MobDev.OtpAudit.bundled_runtime_libs(), app) do
             say_once(
               {:excluded, app},
               "  #{app} left out of the runtime libs: optional for " <>
@@ -407,7 +414,7 @@ defmodule MobDev.HotPush do
   end
 
   defp say_once(what, message) do
-    key = {__MODULE__, :said, what}
+    key = {__MODULE__, :said, File.cwd!(), what}
 
     unless Process.get(key) do
       Process.put(key, true)
@@ -425,7 +432,19 @@ defmodule MobDev.HotPush do
   @spec runtime_closure(MapSet.t(String.t()), Path.t(), [String.t()]) ::
           {MapSet.t(String.t()), [{String.t(), [String.t()]}]}
   def runtime_closure(seeds, build_path, exclude) do
-    {libs, skipped} = expand_runtime_libs(seeds, seeds, build_path, exclude, %{})
+    runtime_closure(seeds, build_path, exclude, :all)
+  end
+
+  defp runtime_closure(seeds, build_path, exclude, optional_availability) do
+    {libs, skipped} =
+      expand_runtime_libs(
+        seeds,
+        seeds,
+        build_path,
+        exclude,
+        optional_availability,
+        %{}
+      )
 
     excluded =
       skipped
@@ -476,7 +495,14 @@ defmodule MobDev.HotPush do
   # and `included_applications`), by reading each lib's .app file in the
   # build path. `frontier` holds the libs not read yet; an optional edge to an
   # app of `exclude` is recorded in `skipped` instead of followed.
-  defp expand_runtime_libs(libs, frontier, build_path, exclude, skipped) do
+  defp expand_runtime_libs(
+         libs,
+         frontier,
+         build_path,
+         exclude,
+         optional_availability,
+         skipped
+       ) do
     {reached, skipped} =
       Enum.reduce(frontier, {[], skipped}, fn lib, {reached, skipped} ->
         {required, optional} =
@@ -485,7 +511,12 @@ defmodule MobDev.HotPush do
             [] -> {[], []}
           end
 
-        {excluded, followed} = Enum.split_with(optional, &(&1 in exclude))
+        {excluded, candidates} = Enum.split_with(optional, &(&1 in exclude))
+
+        followed =
+          Enum.filter(candidates, fn app ->
+            optional_app_available?(app, build_path, optional_availability)
+          end)
 
         skipped =
           Enum.reduce(excluded, skipped, fn app, acc ->
@@ -500,8 +531,21 @@ defmodule MobDev.HotPush do
     if MapSet.size(new_libs) == 0 do
       {libs, skipped}
     else
-      expand_runtime_libs(MapSet.union(libs, new_libs), new_libs, build_path, exclude, skipped)
+      expand_runtime_libs(
+        MapSet.union(libs, new_libs),
+        new_libs,
+        build_path,
+        exclude,
+        optional_availability,
+        skipped
+      )
     end
+  end
+
+  defp optional_app_available?(_app, _build_path, :all), do: true
+
+  defp optional_app_available?(app, build_path, {:compiled_or_bundled, bundled}) do
+    MapSet.member?(bundled, app) or File.dir?(Path.join([build_path, "lib", app, "ebin"]))
   end
 
   defp beam_files(dir) do

@@ -1141,7 +1141,7 @@ defmodule Mix.Tasks.Mob.Doctor do
     activated = MobDev.Plugin.NifActivation.activated()
 
     activated
-    |> MobDev.Plugin.NifActivation.inactive_nif_plugins()
+    |> MobDev.Plugin.NifActivation.inactive_nif_plugins(notify_ignored: false)
     |> __inactive_nif_plugins_check__(activated)
   end
 

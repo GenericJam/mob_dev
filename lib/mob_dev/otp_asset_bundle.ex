@@ -76,8 +76,12 @@ defmodule MobDev.OtpAssetBundle do
   ## Options
 
     * `:required_apps` — names of the apps the release starts (normally
-      `MobDev.HotPush.runtime_lib_names/1`). They and everything their `.app`
-      files in the OTP tree need, transitively, are never stripped.
+      `MobDev.HotPush.runtime_lib_names(target: :android_release)`). They and
+      everything their `.app` files in the OTP tree need, transitively, are
+      never stripped.
+    * `:required_closure` — an already-resolved required set. Android release
+      staging uses this so pruning and the final slim pass cannot disagree
+      about optional edges.
     * `:strip_extra_prefixes` — additional OTP lib prefixes to drop on top of
       the default list. Atoms or strings. Explicit, so it wins over
       `:required_apps`.
@@ -269,7 +273,13 @@ defmodule MobDev.OtpAssetBundle do
   defp compute_strip_set(staging, opts) do
     extra = opts |> Keyword.get(:strip_extra_prefixes, []) |> Enum.map(&to_string/1)
     keep = opts |> Keyword.get(:keep_prefixes, []) |> Enum.map(&to_string/1)
-    required = MobDev.OtpRequiredApps.closure(staging, Keyword.get(opts, :required_apps, []))
+
+    required =
+      case Keyword.fetch(opts, :required_closure) do
+        {:ok, closure} -> MapSet.new(closure, &to_string/1)
+        :error -> MobDev.OtpRequiredApps.closure(staging, Keyword.get(opts, :required_apps, []))
+      end
+
     {kept_required, defaults} = Enum.split_with(@stripped_lib_prefixes, &(&1 in required))
     {(defaults ++ extra) -- keep, kept_required -- extra}
   end

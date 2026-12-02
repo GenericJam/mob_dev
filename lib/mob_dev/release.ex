@@ -59,7 +59,7 @@ defmodule MobDev.Release do
          # The plugin-derived files a dev build regenerates (driver_tab_ios.c,
          # the runtime manifest, ...), so the release never links or bundles
          # the plugin set of the last dev build (MOB-404).
-         :ok <- MobDev.NativeBuild.prepare_plugin_build_state!(),
+         :ok <- MobDev.NativeBuild.prepare_plugin_build_state!(target: :ios_release),
          :ok <- check_driver_table(),
          :ok <- check_ios_info_plist(),
          {:ok, cfg} <- resolve_distribution_signing(cfg),
@@ -86,11 +86,10 @@ defmodule MobDev.Release do
 
       # The slim pass never strips an OTP lib the app's runtime closure needs
       # (MobDev.OtpRequiredApps); the script skips every name listed here.
-      # `platform: :ios`: the script copies every compiled ebin, so apps that
-      # mob.exs's exclude_optional_apps leaves out elsewhere ship here, and
-      # the OTP libs they need must be kept.
+      # `:ios_release` ignores `mob.exs`'s `exclude_optional_apps`: the script
+      # copies every compiled ebin, so the OTP libs those apps need must stay.
       keep_libs =
-        otp_root |> MobDev.OtpRequiredApps.for_project(:ios) |> Enum.sort()
+        otp_root |> MobDev.OtpRequiredApps.for_project(:ios_release) |> Enum.sort()
 
       env = [
         {"MOB_RELEASE_OUTPUT_DIR", output_dir},

@@ -58,7 +58,7 @@ defmodule MobDev.ReleaseAndroid do
          cfg = MobDev.NativeBuild.__load_config__(),
          :ok <- MobDev.MobDirCheck.check!(cfg[:mob_dir]),
          :ok <- MobDev.NativeBuild.apply_android_url_schemes!(cfg),
-         :ok <- MobDev.NativeBuild.prepare_plugin_build_state!(),
+         :ok <- MobDev.NativeBuild.prepare_plugin_build_state!(target: :android_release),
          {:ok, abis} <- MobDev.NativeBuild.release_android_abis(),
          log("Building native library for #{Enum.join(abis, ", ")}..."),
          {:ok, otp} <- MobDev.NativeBuild.build_android_native(cfg, abis: abis),
@@ -92,32 +92,39 @@ defmodule MobDev.ReleaseAndroid do
     staging = Path.join(tmp_dir, "mob_android_release_#{:erlang.unique_integer([:positive])}")
 
     try do
+      exclude =
+        if Keyword.has_key?(cfg, :exclude_optional_apps),
+          do: MobDev.HotPush.parse_exclude_optional_apps(cfg),
+          else: MobDev.HotPush.exclude_optional_apps()
+
+      runtime_opts = [target: :android_release, exclude_optional_apps: exclude]
+
+      runtime_libs =
+        runtime_opts
+        |> MobDev.HotPush.runtime_lib_names()
+        |> keep_nx_eigen_companion()
+
+      cfg = Keyword.put(cfg, :exclude_optional_apps, exclude)
+
       log("Staging OTP tree + app BEAMs...")
 
-      with :ok <- stage_otp_tree(otp_dir, staging, app_name) do
+      with :ok <- stage_otp_tree(otp_dir, staging, app_name, runtime_libs, runtime_opts) do
         log("Building otp.zip (stripping unused OTP libs)...")
-        build_zip(staging, slim, cfg)
+        build_zip(staging, otp_zip_path(), slim, cfg, runtime_libs)
       end
     after
       File.rm_rf(staging)
     end
   end
 
-  defp stage_otp_tree(otp_dir, staging, app_name) do
+  defp stage_otp_tree(otp_dir, staging, app_name, runtime_libs, runtime_opts) do
     File.rm_rf!(staging)
 
     case System.cmd("cp", ["-R", otp_dir <> "/.", staging], stderr_to_stdout: true) do
       {_, 0} ->
-        prune_excluded_apps!(
-          staging,
-          MobDev.HotPush.exclude_optional_apps(),
-          MobDev.HotPush.runtime_lib_names(),
-          Mix.Project.build_path()
-        )
-
-        add_app_beams!(staging, app_name)
+        add_app_beams!(staging, app_name, runtime_opts)
         add_app_priv!(staging, app_name)
-        add_exqlite!(staging)
+        add_exqlite!(staging, runtime_libs)
 
         :ok
 
@@ -129,8 +136,8 @@ defmodule MobDev.ReleaseAndroid do
   # Flatten all runtime BEAMs (app + deps) into {staging}/{app_name}/.
   # This mirrors how the deployer stages BEAMs for adb push:
   # all dirs are copied into one flat directory on the -pa code path.
-  defp add_app_beams!(staging, app_name) do
-    beam_dirs = collect_beam_dirs()
+  defp add_app_beams!(staging, app_name, runtime_opts) do
+    beam_dirs = collect_beam_dirs(runtime_opts)
     dest = Path.join(staging, app_name)
     File.mkdir_p!(dest)
 
@@ -157,7 +164,10 @@ defmodule MobDev.ReleaseAndroid do
   # sqlite3_nif.so symlink at runtime from the APK's nativeLibraryDir.
   # Reads exqlite from the current Mix env's build path. Public for testing.
   @spec add_exqlite!(Path.t(), MapSet.t(String.t())) :: :ok
-  def add_exqlite!(staging, runtime_libs \\ MobDev.HotPush.runtime_lib_names()) do
+  def add_exqlite!(
+        staging,
+        runtime_libs \\ MobDev.HotPush.runtime_lib_names(target: :android_release)
+      ) do
     case exqlite_ebin!(runtime_libs, Mix.Project.build_path()) do
       :none ->
         :ok
@@ -204,21 +214,81 @@ defmodule MobDev.ReleaseAndroid do
   end
 
   @doc false
-  # Removes the staged OTP tree's `lib/<app>-*` of each `exclude` app the
-  # release doesn't ship (not in `runtime_libs`) and that is a compiled Mix
-  # dep (under `build_path`), so OTP's own libs are left to the slim pass.
-  # The native build stages some deps (pythonx) into the cached OTP tree
-  # itself, outside runtime_lib_names/1: left there, an excluded one would
-  # ship while the slim pass strips what it needs (inets). Public for testing.
-  @spec prune_excluded_apps!(Path.t(), [String.t()], MapSet.t(String.t()), Path.t()) :: :ok
-  def prune_excluded_apps!(staging, exclude, runtime_libs, build_path) do
-    for app <- exclude,
-        not MapSet.member?(runtime_libs, app),
-        File.dir?(Path.join([build_path, "lib", app, "ebin"])) do
-      prune_otp_lib!(staging, app)
-    end
+  # Removes every non-OTP, non-Elixir `lib/<app>-*` entry in `staging` that is
+  # outside the release's runtime closure. The Android native build stages deps
+  # (`pythonx`, `nx_eigen`, `fine`) directly into the shared cached OTP tree,
+  # and the tarball ships its own `exqlite-*`: entries left over from another
+  # project, a removed dep, or an optional dep excluded via
+  # `exclude_optional_apps` must not survive into `otp.zip` (or pull in OTP
+  # libs like `inets`), whether or not the current Mix build dir has compiled
+  # them. OTP and Elixir's own bundled libraries are untouched here and left to
+  # `OtpAssetBundle`. Public for testing.
+  @spec prune_staged_apps!(Path.t(), MapSet.t(String.t()), [String.t()]) :: :ok
+  def prune_staged_apps!(staging, runtime_libs, exclude \\ []) do
+    bundled = MobDev.OtpAudit.bundled_runtime_libs()
+    kept = staged_runtime_closure(staging, runtime_libs, exclude)
+    prune_staged_apps_to_closure!(staging, kept, exclude, bundled)
+  end
 
-    :ok
+  defp prune_staged_apps_to_closure!(staging, kept, exclude, bundled) do
+    lib_dir = Path.join(staging, "lib")
+
+    case File.ls(lib_dir) do
+      {:ok, entries} ->
+        for entry <- entries,
+            entry_path = Path.join(lib_dir, entry),
+            File.dir?(entry_path),
+            app = staged_lib_name(entry_path, entry),
+            not MapSet.member?(kept, app),
+            not MapSet.member?(bundled, app) or app in exclude do
+          File.rm_rf!(entry_path)
+        end
+
+        :ok
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  defp staged_runtime_closure(staging, runtime_libs, exclude) do
+    bundled = MobDev.OtpAudit.bundled_runtime_libs()
+
+    available_optional =
+      runtime_libs
+      |> MapSet.union(bundled)
+      |> keep_nx_eigen_companion()
+
+    MobDev.OtpRequiredApps.closure(staging, keep_nx_eigen_companion(runtime_libs),
+      exclude_optional_apps: exclude,
+      available_optional_apps: available_optional
+    )
+  end
+
+  # `NativeBuild.install_nx_eigen_otp_lib/2` stages `fine` alongside `nx_eigen`
+  # so `:code.priv_dir(:fine)` resolves, even though `fine` is `runtime: false`
+  # and absent from `nx_eigen.app`.
+  defp keep_nx_eigen_companion(set) do
+    if MapSet.member?(set, "nx_eigen"),
+      do: MapSet.put(set, "fine"),
+      else: set
+  end
+
+  defp staged_lib_name(entry_path, entry) do
+    case Path.wildcard(Path.join([entry_path, "ebin", "*.app"])) do
+      [app_file | _] ->
+        case :file.consult(String.to_charlist(app_file)) do
+          {:ok, [{:application, name, _props}]} -> to_string(name)
+          _ -> strip_lib_vsn(entry)
+        end
+
+      [] ->
+        strip_lib_vsn(entry)
+    end
+  end
+
+  defp strip_lib_vsn(entry) do
+    Regex.replace(Regex.compile!("-[0-9].*$"), entry, "")
   end
 
   @doc false
@@ -238,8 +308,8 @@ defmodule MobDev.ReleaseAndroid do
   # Same runtime BEAM collection as deployer.collect_beam_dirs/0: app + deps +
   # eex (Elixir stdlib, not in _build/). No host OTP apps: the runtime ships
   # ssl, and a host copy here shadowed it in every release (MOB-493).
-  defp collect_beam_dirs do
-    app_dirs = MobDev.HotPush.runtime_beam_dirs()
+  defp collect_beam_dirs(runtime_opts) do
+    app_dirs = MobDev.HotPush.runtime_beam_dirs(runtime_opts)
 
     eex_ebin = Path.join(to_string(:code.lib_dir(:eex)), "ebin")
     eex = if File.dir?(eex_ebin), do: [eex_ebin], else: []
@@ -248,9 +318,6 @@ defmodule MobDev.ReleaseAndroid do
   end
 
   # ── otp.zip ──────────────────────────────────────────────────────────────────
-
-  defp build_zip(staging, slim, cfg),
-    do: build_zip(staging, otp_zip_path(), slim, cfg, MobDev.HotPush.runtime_lib_names())
 
   @doc false
   # `config :mob_dev, android_strip_extra_prefixes: [...]` in mob.exs: OTP libs
@@ -261,10 +328,15 @@ defmodule MobDev.ReleaseAndroid do
           {:ok, map()} | {:error, term()}
   def build_zip(staging, zip_path, slim, cfg, runtime_libs) do
     extra_prefixes = strip_extra_prefixes!(cfg[:android_strip_extra_prefixes])
+    exclude = MobDev.HotPush.parse_exclude_optional_apps(cfg)
+    bundled = MobDev.OtpAudit.bundled_runtime_libs()
+    required = staged_runtime_closure(staging, runtime_libs, exclude)
+
+    prune_staged_apps_to_closure!(staging, required, exclude, bundled)
 
     MobDev.OtpAssetBundle.build(staging, zip_path,
       slim: slim,
-      required_apps: runtime_libs,
+      required_closure: required,
       strip_extra_prefixes: extra_prefixes
     )
   end

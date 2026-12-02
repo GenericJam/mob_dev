@@ -223,25 +223,49 @@ defmodule MobDev.HotPushTest do
   end
 
   describe "runtime_lib_names/1 with exclude_optional_apps" do
-    # mint lists castore in optional_applications, and nothing in mob_dev's
-    # closure requires it.
-    test "leaves out an excluded optional app" do
-      assert MapSet.member?(HotPush.runtime_lib_names(exclude_optional_apps: []), "castore")
-
+    # mint lists castore in optional_applications, but castore is not compiled
+    # in this build.
+    test "target: :android_release does not follow an unavailable optional app" do
       refute MapSet.member?(
-               HotPush.runtime_lib_names(exclude_optional_apps: ["castore"]),
+               HotPush.runtime_lib_names(target: :android_release, exclude_optional_apps: []),
                "castore"
              )
+
+      ExUnit.CaptureIO.capture_io(fn ->
+        refute MapSet.member?(
+                 HotPush.runtime_lib_names(
+                   target: :android_release,
+                   exclude_optional_apps: ["castore"]
+                 ),
+                 "castore"
+               )
+      end)
     end
 
-    test "platform: :ios ignores the exclusions, and says so" do
+    test "default (:dev) and iOS targets ignore exclusions and say so once" do
       out =
         ExUnit.CaptureIO.capture_io(fn ->
-          libs = HotPush.runtime_lib_names(platform: :ios, exclude_optional_apps: ["castore"])
-          assert MapSet.member?(libs, "castore")
+          assert MapSet.member?(
+                   HotPush.runtime_lib_names(exclude_optional_apps: ["castore"]),
+                   "castore"
+                 )
+
+          assert MapSet.member?(
+                   HotPush.runtime_lib_names(target: :ios, exclude_optional_apps: ["castore"]),
+                   "castore"
+                 )
+
+          assert MapSet.member?(
+                   HotPush.runtime_lib_names(
+                     target: :ios_release,
+                     exclude_optional_apps: ["castore"]
+                   ),
+                   "castore"
+                 )
         end)
 
-      assert out =~ "exclude_optional_apps does not apply to iOS builds"
+      assert [line] = String.split(out, "\n", trim: true)
+      assert line =~ "exclude_optional_apps only applies to Android release builds"
     end
   end
 
