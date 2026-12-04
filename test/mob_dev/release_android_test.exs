@@ -304,8 +304,8 @@ defmodule MobDev.ReleaseAndroidTest do
         root_apps: [:kernel, :stdlib, :elixir, :carrier],
         carrier_optional: [],
         mob_exs: "import Config\n",
-        # Unconditional: tests run in MIX_ENV=test, where a generated app's
-        # `config_env() == :dev` branch would not apply.
+        # The app's own development setting: a release must replace it
+        # (tests run in MIX_ENV=test, so set it unconditionally).
         config_exs: "import Config\nconfig :insider, :environment, :development\n"
       )
 

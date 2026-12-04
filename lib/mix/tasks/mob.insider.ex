@@ -69,10 +69,11 @@ defmodule Mix.Tasks.Mob.Insider do
   0600), never on the command line.
 
   In a dev node Insider discloses values richly (the `rich` profile), on the
-  assumption that a dev app holds no real personal data. When it does, add
-  `config :insider, :live_disclosure, :strict` and the dependency
-  `{:insider, "~> 0.1", only: :dev}`, so that Mix knows the application the
-  config is for (without it, Mix warns that `:insider` does not exist).
+  assumption that a dev app holds no real personal data. When it does, add the
+  dependency `{:insider, "~> 0.1", only: :dev}` and, in `config/config.exs`,
+  `if config_env() == :dev, do: config(:insider, :live_disclosure, :strict)`.
+  Both stay dev-only: Mix warns about configuration for an application that
+  isn't a dependency in the current environment.
   """
 
   alias MobDev.{DistCookie, Insider, Tunnel}

@@ -34,10 +34,11 @@
   release) carries `config :insider, environment: :development` unless the
   app sets an environment itself (its other `:insider` keys are kept), and a
   release build carries `environment: :production`, which Insider refuses. An
-  app that wants `config :insider, :live_disclosure, :strict` also adds
-  `{:insider, "~> 0.1", only: :dev}`, or Mix warns that `:insider` doesn't
-  exist. Needs the CLI: `mix escript.install hex insider_lab`, with Mix's
-  escripts directory on PATH (the task also finds it there when it isn't).
+  app that wants strict disclosure adds `{:insider, "~> 0.1", only: :dev}`
+  and `if config_env() == :dev, do: config(:insider, :live_disclosure,
+  :strict)`, both dev-only so Mix doesn't warn. Needs the CLI:
+  `mix escript.install hex insider_lab`, with Mix's escripts directory on
+  PATH (the task also finds it there when it isn't).
 
 ### Fixed
 
@@ -65,12 +66,12 @@
 
 - **Release builds force Insider's environment to production.**
   `mix mob.release` runs in the dev Mix env (mob_dev is a dev-only
-  dependency), so its baked app config took `config_env() == :dev` branches,
-  including `config :insider, :environment, :development`. The iOS and
-  Android release builds now bake `config :insider, environment: :production`
-  in place of any `:insider` config the app sets, so Insider refuses to
-  observe a release even when it opts into distribution. Dev deploys keep the
-  app's config.
+  dependency), so its baked app config would carry whatever a dev build gets,
+  including the `environment: :development` mob_dev now supplies for dev
+  builds. The iOS and Android release builds bake
+  `config :insider, environment: :production` in place of any `:insider`
+  config, so Insider refuses to observe a release even when it opts into
+  distribution.
 
 - **A new plugin's release workflow no longer tags or creates a GitHub
   Release without its secrets.** `mix mob.new_plugin`'s
