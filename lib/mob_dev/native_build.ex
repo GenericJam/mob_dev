@@ -6553,34 +6553,37 @@ defmodule MobDev.NativeBuild do
   end
 
   defp resolve_or_generate_entitlements(app_path, build_dir, team_id, bundle_id) do
+    path = Path.join(build_dir, "mob_device.entitlements")
+
     case Path.wildcard("ios/*.entitlements") do
-      [entitlements | _] ->
-        entitlements
+      [project_entitlements | _] ->
+        # Signing needs application-identifier, team-identifier and
+        # get-task-allow whatever else the project declares; the file
+        # `mix mob.enable notifications` writes holds only aps-environment
+        # (MOB-612). Sign with a copy that adds the missing ones.
+        case device_entitlements_plist(File.read!(project_entitlements), team_id, bundle_id) do
+          {:ok, xml, added} ->
+            if added != [],
+              do: IO.puts("  #{project_entitlements} + #{Enum.join(added, ", ")}")
+
+            File.write!(path, xml)
+            path
+
+          :error ->
+            IO.puts(
+              "  #{IO.ANSI.yellow()}⚠  #{project_entitlements} is not an XML plist; " <>
+                "signing with it as is#{IO.ANSI.reset()}"
+            )
+
+            project_entitlements
+        end
 
       [] ->
-        path = Path.join(build_dir, "mob_device.entitlements")
-
         # Mirror aps-environment from the profile so the binary entitlement
         # matches what the profile grants — without this APNs registration
         # silently fails and the push token is never delivered.
         aps_env = read_aps_environment(Path.join(app_path, "embedded.mobileprovision"))
-
-        File.write!(path, """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-        <dict>
-            <key>application-identifier</key>
-            <string>#{team_id}.#{bundle_id}</string>
-            <key>com.apple.developer.team-identifier</key>
-            <string>#{team_id}</string>
-            <key>get-task-allow</key>
-            <true/>
-        #{if aps_env, do: "    <key>aps-environment</key>\n    <string>#{aps_env}</string>\n", else: ""}\
-        </dict>
-        </plist>
-        """)
-
+        File.write!(path, fallback_entitlements_plist(team_id, bundle_id, aps_env))
         path
     end
   end
@@ -7194,16 +7197,13 @@ defmodule MobDev.NativeBuild do
   def read_sdk_dir(project_dir), do: MobDev.NdkVersion.local_properties_sdk_dir(project_dir)
 
   @doc """
-  Generates the fallback entitlements plist that `build_device.sh` writes when
-  no `ios/*.entitlements` file is found in the project.
+  Generates the entitlements plist a dev device build signs with when no
+  `ios/*.entitlements` file is found in the project.
 
   `aps_env` should be `"development"`, `"production"`, or `nil`.  When non-nil
   the `aps-environment` key is included, allowing APNs push token registration
   to succeed.  When nil the key is omitted (the historic default, suitable for
   apps that do not use push notifications).
-
-  This function is public so it can be unit-tested independently of the shell
-  script that actually writes the file on device builds.
   """
   @spec fallback_entitlements_plist(String.t(), String.t(), String.t() | nil) :: String.t()
   def fallback_entitlements_plist(team_id, bundle_id, aps_env \\ nil) do
@@ -7228,6 +7228,54 @@ defmodule MobDev.NativeBuild do
     #{aps_entry}</dict>
     </plist>
     """
+  end
+
+  @doc """
+  Adds the keys a dev device build must be signed with to a project's
+  `ios/*.entitlements` XML: `application-identifier` (`TEAM.BUNDLE`),
+  `com.apple.developer.team-identifier` and `get-task-allow`. Keys the
+  project already sets are kept as they are.
+
+  Returns `{:ok, xml, added_keys}`, or `:error` when a key is missing and the
+  text is not an XML plist whose root is a dict (e.g. a binary plist).
+  """
+  @spec device_entitlements_plist(String.t(), String.t(), String.t()) ::
+          {:ok, String.t(), [String.t()]} | :error
+  def device_entitlements_plist(xml, team_id, bundle_id) do
+    missing =
+      Enum.reject(
+        [
+          {"application-identifier", "<string>#{team_id}.#{bundle_id}</string>"},
+          {"com.apple.developer.team-identifier", "<string>#{team_id}</string>"},
+          {"get-task-allow", "<true/>"}
+        ],
+        fn {key, _} -> Regex.match?(~r/<key>\s*#{Regex.escape(key)}\s*<\/key>/, xml) end
+      )
+
+    entries =
+      Enum.map_join(missing, fn {key, value} -> "    <key>#{key}</key>\n    #{value}\n" end)
+
+    added = Enum.map(missing, &elem(&1, 0))
+    root_close = ~r{</dict>(\s*</plist>\s*)\z}
+    empty_root = ~r{<dict\s*/>(\s*</plist>\s*)\z}
+
+    cond do
+      missing == [] ->
+        {:ok, xml, []}
+
+      Regex.match?(root_close, xml) ->
+        {:ok, Regex.replace(root_close, xml, fn _, tail -> entries <> "</dict>" <> tail end),
+         added}
+
+      Regex.match?(empty_root, xml) ->
+        {:ok,
+         Regex.replace(empty_root, xml, fn _, tail ->
+           "<dict>\n" <> entries <> "</dict>" <> tail
+         end), added}
+
+      true ->
+        :error
+    end
   end
 
   defp adb_available?, do: System.find_executable("adb") != nil

@@ -183,6 +183,55 @@ defmodule MobDev.ReleaseScriptTest do
     end
   end
 
+  # A push app's TestFlight/App Store build only gets an APNs token when
+  # aps-environment is in the signing entitlements (MOB-612).
+  describe "distribution signing entitlements" do
+    defp release_entitlements(aps_env) do
+      file =
+        Path.join(System.tmp_dir!(), "mob_612_#{System.unique_integer([:positive])}.entitlements")
+
+      try do
+        {_, 0} =
+          System.cmd("bash", ["-ec", Release.release_entitlements_sh()],
+            env: [
+              {"TEAM_ID", "Q89CW299G8"},
+              {"BUNDLE_ID", "com.example.push"},
+              {"APS_ENV", aps_env},
+              {"ENTITLEMENTS_FILE", file}
+            ],
+            stderr_to_stdout: true
+          )
+
+        File.read!(file)
+      after
+        File.rm(file)
+      end
+    end
+
+    test "carries the profile's aps-environment inside the root dict" do
+      xml = release_entitlements("production")
+
+      assert xml =~
+               ~r{<key>aps-environment</key>\s*<string>production</string>\s*</dict>\s*</plist>\s*\z}
+
+      assert xml =~
+               ~r{<key>application-identifier</key>\s*<string>Q89CW299G8.com.example.push</string>}
+
+      assert xml =~ ~r{<key>beta-reports-active</key>\s*<true/>}
+      refute xml =~ "get-task-allow"
+    end
+
+    test "omits aps-environment when the profile grants none" do
+      xml = release_entitlements("")
+      refute xml =~ "aps-environment"
+
+      assert xml =~
+               ~r{<key>com.apple.developer.team-identifier</key>\s*<string>Q89CW299G8</string>}
+
+      assert xml =~ ~r{</dict>\s*</plist>\s*\z}
+    end
+  end
+
   describe "Mix env" do
     # A MIX_ENV=prod release compiles into _build/prod; a hard-coded
     # _build/dev shipped stale dev BEAMs, or none at all.

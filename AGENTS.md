@@ -507,8 +507,13 @@ Real fix: `sim_runtime_dir/0` should detect `ios/build.zig` and use
   auto-mirrors the value from the embedded provisioning profile into the
   fallback entitlements. If the profile was provisioned without push, no
   mirroring happens — either re-provision with push enabled or create
-  `ios/<AppName>.entitlements` with `aps-environment: development`. Test the
-  plist text via `NativeBuild.fallback_entitlements_plist/3`.
+  `ios/<AppName>.entitlements` with `aps-environment: development`. A project
+  file is signed through a build-dir copy that adds any missing
+  application-identifier / team-identifier / get-task-allow
+  (`NativeBuild.device_entitlements_plist/3`). `mix mob.release --ios` copies
+  aps-environment from the App Store profile (`Release.release_entitlements_sh/0`
+  writes the plist). Test the plist text via `NativeBuild.fallback_entitlements_plist/3`
+  and `device_entitlements_plist/3` (MOB-612).
 - **OTP tarball schema changes need bumping `valid_otp_dir?/2`** in
   `otp_downloader.ex` so existing caches auto-redownload. Don't bump the OTP
   hash — the schema check is the right knob.
@@ -605,7 +610,7 @@ narrowing functions). Don't make them private:
 - `Discovery.IOS.parse_simctl_json/1`, `parse_simctl_text/1`, `parse_runtime_version/1`
 - `OtpDownloader.valid_otp_dir?/2`, `ios_device_extras_present?/1`
 - `PythonAppleSupport.valid_dir?/1`, `PythonAndroidSupport.valid_dir?/1`
-- `NativeBuild.narrow_platforms_for_device/2`, `ios_toolchain_available?/0`, `read_sdk_dir/1`, `fallback_entitlements_plist/3`
+- `NativeBuild.narrow_platforms_for_device/2`, `ios_toolchain_available?/0`, `read_sdk_dir/1`, `fallback_entitlements_plist/3`, `device_entitlements_plist/3`
 - `NativeBuild.bundle_ios_app/4`, `bundle_ios_device_app/4` and
   `copy_bundle_resources!/1` (the simulator and physical-device bundle-assembly
   edges, including Info.plist and app resource wiring)

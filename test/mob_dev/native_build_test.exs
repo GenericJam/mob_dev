@@ -1253,6 +1253,94 @@ defmodule MobDev.NativeBuildTest do
     end
   end
 
+  describe "device_entitlements_plist/3" do
+    # What `mix mob.enable notifications` writes.
+    @push_only """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+        <key>aps-environment</key>
+        <string>development</string>
+    </dict>
+    </plist>
+    """
+
+    test "adds the signing keys a push-only file lacks, inside the root dict" do
+      assert {:ok, xml, added} =
+               NativeBuild.device_entitlements_plist(@push_only, "Q89CW299G8", "com.x.push")
+
+      assert added == [
+               "application-identifier",
+               "com.apple.developer.team-identifier",
+               "get-task-allow"
+             ]
+
+      assert xml =~ ~r{<key>aps-environment</key>\s*<string>development</string>}
+      assert xml =~ ~r{<key>application-identifier</key>\s*<string>Q89CW299G8.com.x.push</string>}
+
+      assert xml =~
+               ~r{<key>com.apple.developer.team-identifier</key>\s*<string>Q89CW299G8</string>}
+
+      assert xml =~ ~r{<key>get-task-allow</key>\s*<true/>\s*</dict>\s*</plist>\s*\z}
+      assert length(String.split(xml, "</dict>")) == 2
+    end
+
+    test "keys the project sets win and are not duplicated" do
+      project =
+        String.replace(@push_only, "</dict>", """
+            <key>get-task-allow</key>
+            <false/>
+            <key>application-identifier</key>
+            <string>OTHER.com.x.push</string>
+        </dict>\
+        """)
+
+      assert {:ok, xml, ["com.apple.developer.team-identifier"]} =
+               NativeBuild.device_entitlements_plist(project, "T", "com.x.push")
+
+      assert xml =~ "<false/>"
+      assert xml =~ "<string>OTHER.com.x.push</string>"
+      refute xml =~ "<string>T.com.x.push</string>"
+      assert length(String.split(xml, "get-task-allow")) == 2
+    end
+
+    test "a complete file comes back unchanged" do
+      full = NativeBuild.fallback_entitlements_plist("T", "com.x.y", "development")
+      assert NativeBuild.device_entitlements_plist(full, "T", "com.x.y") == {:ok, full, []}
+    end
+
+    test "fills an empty root dict" do
+      empty =
+        ~s(<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict/>\n</plist>\n)
+
+      assert {:ok, xml, [_, _, _]} = NativeBuild.device_entitlements_plist(empty, "T", "com.x.y")
+      refute xml =~ "<dict/>"
+
+      assert xml =~
+               ~r{<dict>\n    <key>application-identifier</key>.*<true/>\n</dict>\n</plist>\n\z}s
+    end
+
+    test "only the root dict is extended, not a nested one" do
+      nested =
+        String.replace(@push_only, "</dict>", """
+            <key>com.apple.developer.associated-domains</key>
+            <dict>
+                <key>x</key>
+                <string>y</string>
+            </dict>
+        </dict>\
+        """)
+
+      assert {:ok, xml, _} = NativeBuild.device_entitlements_plist(nested, "T", "com.x.y")
+      assert xml =~ ~r{<string>y</string>\s*</dict>\s*<key>application-identifier</key>}
+    end
+
+    test "a non-XML plist is reported, not mangled" do
+      assert NativeBuild.device_entitlements_plist("bplist00\x00\x01", "T", "com.x.y") == :error
+    end
+  end
+
   # Stub iOS lister: returns no devices so tests exercise the
   # format-only fallback without hitting `MobDev.Discovery.IOS.list_devices/0`.
   defp no_devices, do: fn -> [] end
