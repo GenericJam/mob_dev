@@ -245,8 +245,9 @@ defmodule MobDev.Insider do
     """
     Insider (https://hexdocs.pm/insider) observes the running app for you: Logger
     events, crash and supervisor reports, telemetry, VM and process samples.
-    Dev builds deployed with `mix mob.deploy` only: `mix mob.release` builds set
-    Insider's environment to production, and Insider refuses them.
+    The app needs no dependency or config: mob_dev marks builds deployed with
+    `mix mob.deploy` as development, and `mix mob.release` builds as production,
+    which Insider refuses.
 
     Running nodes of this app:
 

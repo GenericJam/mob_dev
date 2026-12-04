@@ -29,10 +29,15 @@
   private distribution cookie. Works on iOS simulators, and on Android
   emulators and phones after `mix mob.connect --no-iex`; physical iPhones are
   not supported (insider-lab observes only nodes on this Mac). Dev builds
-  deployed with `mix mob.deploy` only: the app needs
-  `if config_env() == :dev, do: config(:insider, :environment, :development)`.
-  Needs the CLI: `mix escript.install hex insider_lab`, with Mix's escripts
-  directory on PATH (the task also finds it there when it isn't).
+  deployed with `mix mob.deploy` only. The app needs no Insider dependency and
+  no config: the config mob_dev bakes into a dev build (`MIX_ENV=dev`, not a
+  release) carries `config :insider, environment: :development` unless the
+  app sets an environment itself (its other `:insider` keys are kept), and a
+  release build carries `environment: :production`, which Insider refuses. An
+  app that wants `config :insider, :live_disclosure, :strict` also adds
+  `{:insider, "~> 0.1", only: :dev}`, or Mix warns that `:insider` doesn't
+  exist. Needs the CLI: `mix escript.install hex insider_lab`, with Mix's
+  escripts directory on PATH (the task also finds it there when it isn't).
 
 ### Fixed
 

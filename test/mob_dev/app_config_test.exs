@@ -44,7 +44,9 @@ defmodule MobDev.AppConfigTest do
       assert kvs[:level] == :prod
       refute Keyword.has_key?(kvs, :target_only)
 
-      assert {[my_app: dev], []} = read(dir, env: :dev, target: :ios)
+      assert {[my_app: dev, insider: [environment: :development]], []} =
+               read(dir, env: :dev, target: :ios)
+
       assert dev[:level] == :dev
       assert dev[:target_only] == true
     end
@@ -76,28 +78,50 @@ defmodule MobDev.AppConfigTest do
       config :my_app, greeting: "hi"
       """)
 
-      assert {[my_app: [greeting: "hi"]], []} = read(dir, env: :dev, target: :host)
+      assert {[my_app: [greeting: "hi"]], []} = read(dir, env: :test, target: :host)
     end
 
-    # A generated app's line. mob.release runs in the dev Mix env (mob_dev is
-    # `only: :dev`), so the branch applies to a release too.
-    @insider_dev_line """
-    if config_env() == :dev, do: config(:insider, :environment, :development)
-    config :insider, live_disclosure: :rich
+    # mob.release runs in the dev Mix env (mob_dev is `only: :dev`), so a
+    # release is read with env: :dev too.
+    @insider_strict """
+    config :insider, live_disclosure: :strict
     config :my_app, greeting: "hi"
     """
 
-    test "a dev deploy keeps the app's Insider config", %{tmp_dir: dir} do
-      write_config(dir, "config.exs", @insider_dev_line)
+    test "a dev build is marked as Insider's development environment, with no app config",
+         %{tmp_dir: dir} do
+      write_config(dir, "config.exs", "config :my_app, greeting: \"hi\"\n")
+
+      assert read(dir, env: :dev, target: :ios) ==
+               {[my_app: [greeting: "hi"], insider: [environment: :development]], []}
+
+      assert read(dir, env: :dev, target: :host, release: false) ==
+               read(dir, env: :dev, target: :ios)
+    end
+
+    test "a dev build keeps the app's other Insider keys", %{tmp_dir: dir} do
+      write_config(dir, "config.exs", @insider_strict)
 
       assert {config, []} = read(dir, env: :dev, target: :host)
-      assert config[:insider] == [environment: :development, live_disclosure: :rich]
-      assert {^config, []} = read(dir, env: :dev, target: :host, release: false)
+      assert Enum.sort(config[:insider]) == [environment: :development, live_disclosure: :strict]
+    end
+
+    test "an environment the app sets wins in a dev build", %{tmp_dir: dir} do
+      write_config(dir, "config.exs", "config :insider, environment: :test\n")
+
+      assert {[insider: [environment: :test]], []} = read(dir, env: :dev, target: :host)
+    end
+
+    test "a test or prod build gets no Insider environment", %{tmp_dir: dir} do
+      write_config(dir, "config.exs", "config :my_app, greeting: \"hi\"\n")
+
+      assert {[my_app: [greeting: "hi"]], []} = read(dir, env: :test, target: :host)
+      assert {[my_app: [greeting: "hi"]], []} = read(dir, env: :prod, target: :host)
     end
 
     test "a release forces Insider's environment to production, dropping its other keys",
          %{tmp_dir: dir} do
-      write_config(dir, "config.exs", @insider_dev_line)
+      write_config(dir, "config.exs", @insider_strict <> "config :insider, environment: :dev\n")
 
       assert {config, []} = read(dir, env: :dev, target: :ios, release: true)
       assert config[:insider] == [environment: :production]
@@ -123,7 +147,7 @@ defmodule MobDev.AppConfigTest do
       config :only_bad, handler: fn -> :ok end
       """)
 
-      {config, skipped} = read(dir, env: :dev, target: :host)
+      {config, skipped} = read(dir, env: :test, target: :host)
 
       assert config == [my_app: [greeting: "hi", external: &String.upcase/1]]
 
@@ -139,7 +163,7 @@ defmodule MobDev.AppConfigTest do
     end
 
     test "no config file is an empty config", %{tmp_dir: dir} do
-      assert read(dir, env: :dev, target: :host) == {[], []}
+      assert read(dir, env: :test, target: :host) == {[], []}
     end
 
     test "a config file that fails to evaluate raises rather than shipping a partial config",
@@ -176,7 +200,7 @@ defmodule MobDev.AppConfigTest do
          %{tmp_dir: dir} do
       write_config(dir, "config.exs", "config :my_app, greeting: \"hi\"\n")
       ebin = Path.join(dir, "ebin")
-      opts = [config_path: Path.join(dir, "config/config.exs"), env: :dev, target: :host]
+      opts = [config_path: Path.join(dir, "config/config.exs"), env: :test, target: :host]
 
       path = AppConfig.write!(ebin, opts)
       assert path == Path.join(ebin, "mob_app_config.beam")
@@ -192,7 +216,7 @@ defmodule MobDev.AppConfigTest do
     end
 
     test "release: true reaches the module the device loads", %{tmp_dir: dir} do
-      write_config(dir, "config.exs", @insider_dev_line)
+      write_config(dir, "config.exs", @insider_strict)
       ebin = Path.join(dir, "ebin")
       opts = [config_path: Path.join(dir, "config/config.exs"), env: :dev, target: :host]
 

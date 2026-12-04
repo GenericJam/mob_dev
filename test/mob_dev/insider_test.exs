@@ -226,7 +226,9 @@ defmodule MobDev.InsiderTest do
       refute text =~ "Set N to the line"
       refute text =~ "escript.install"
       refute text =~ "export PATH"
-      assert text =~ "`mix mob.release` builds set\nInsider's environment to production"
+      assert text =~ "The app needs no dependency or config"
+      assert text =~ "`mix mob.release` builds as production"
+      refute text =~ "config_env()"
     end
 
     test "lists an N line per node when several run" do
