@@ -105,23 +105,34 @@ defmodule MobDev.HarnessCalls do
   defp module_calls(beam_path, nifs) do
     case :beam_disasm.file(String.to_charlist(beam_path)) do
       {:beam_file, module, _exports, _attributes, _info, code} ->
-        for {:function, name, arity, _entry, instructions} <- code,
-            {location, nif} <- located_refs(instructions),
-            MapSet.member?(nifs, nif),
-            uniq: true do
-          {file, line} = location || {nil, nil}
+        hits =
+          for {:function, name, arity, _entry, instructions} <- code,
+              {location, nif} <- located_refs(instructions),
+              MapSet.member?(nifs, nif),
+              uniq: true,
+              do: {source_function(name, arity), location, nif}
 
-          %{
-            module: module,
-            function: source_function(name, arity),
-            file: file,
-            line: line,
-            nif: nif
-          }
-        end
+        located(module, hits, beam_path)
 
       {:error, :beam_lib, reason} ->
         Mix.raise("mix mob.release: can't read #{beam_path}: #{inspect(reason)}")
+    end
+  end
+
+  defp located(_module, [], _beam_path), do: []
+
+  defp located(module, hits, beam_path) do
+    table = line_table(beam_path)
+
+    for {function, location, nif} <- hits do
+      {file, line} =
+        case location do
+          {:index, index} -> elem(table, index - 1)
+          nil -> {nil, nil}
+          file_line -> file_line
+        end
+
+      %{module: module, function: function, file: file, line: line, nif: nif}
     end
   end
 
@@ -167,8 +178,68 @@ defmodule MobDev.HarnessCalls do
     |> elem(0)
   end
 
+  # A `line` instruction's location. OTP 29's `:beam_disasm` resolves it;
+  # earlier ones leave the index into the line table (`line_table/1`).
   defp location([{:location, file, line}]), do: {to_string(file), line}
+  defp location(index) when is_integer(index) and index > 0, do: {:index, index}
   defp location(_), do: nil
+
+  @doc false
+  # The BEAM's line table, its "Line" chunk, as a tuple of `{file, line}`: a
+  # `{:line, index}` instruction names element `index - 1`. The layout is
+  # beam_asm.erl's (version 0): a header, the entries as compact terms, an
+  # `a`-tagged one switching the file, then the file names. File 0 is the
+  # module's source.
+  @spec line_table(Path.t()) :: tuple()
+  def line_table(beam_path) do
+    beam = String.to_charlist(beam_path)
+
+    {:ok,
+     {_,
+      [
+        {~c"Line", <<0::32, _flags::32, _instructions::32, count::32, _files::32, rest::binary>>},
+        compile_info: info
+      ]}} =
+      :beam_lib.chunks(beam, [~c"Line", :compile_info])
+
+    {entries, names} = decode_lines(count, 0, [], rest)
+    source = info |> Keyword.get(:source, ~c"") |> to_string() |> Path.relative_to_cwd()
+
+    files =
+      List.to_tuple([source | for(<<size::16, name::binary-size(size) <- names>>, do: name)])
+
+    entries |> Enum.map(fn {file, line} -> {elem(files, file), line} end) |> List.to_tuple()
+  end
+
+  defp decode_lines(0, _file, acc, rest), do: {Enum.reverse(acc), rest}
+
+  defp decode_lines(count, file, acc, bytes) do
+    case compact_term(bytes) do
+      {:a, file, rest} ->
+        {:i, line, rest} = compact_term(rest)
+        decode_lines(count - 1, file, [{file, line} | acc], rest)
+
+      {:i, line, rest} ->
+        decode_lines(count - 1, file, [{file, line} | acc], rest)
+    end
+  end
+
+  # beam_asm's compact term encoding: a 3-bit tag (1 integer, 2 atom, here a
+  # file index) and a value in 4 bits, 11 bits, or 2 to 8 following bytes
+  # (big-endian two's complement; line numbers and file indexes are never
+  # negative, so the top bit is 0).
+  defp compact_term(<<value::4, 0::1, tag::3, rest::binary>>), do: {term_tag(tag), value, rest}
+
+  defp compact_term(<<high::3, 0::1, 1::1, tag::3, low::8, rest::binary>>),
+    do: {term_tag(tag), high * 256 + low, rest}
+
+  defp compact_term(<<size::3, 1::1, 1::1, tag::3, rest::binary>>) when size < 7 do
+    {bytes, rest} = :erlang.split_binary(rest, size + 2)
+    {term_tag(tag), :binary.decode_unsigned(bytes), rest}
+  end
+
+  defp term_tag(1), do: :i
+  defp term_tag(2), do: :a
 
   # `:mob_nif` functions an instruction names: a call's `{:extfunc, m, f, a}`,
   # or an external fun inside a literal (`&:mob_nif.f/a`).

@@ -119,6 +119,31 @@ defmodule MobDev.HarnessCallsTest do
     end
   end
 
+  describe "line_table/1" do
+    # OTP before 29 leaves `{:line, index}` in the disassembly, so the call's
+    # file and line come from this; on OTP 29 the find_calls tests don't use it.
+    test "maps line-instruction indexes to file and line", %{tmp_dir: dir} do
+      [beam] =
+        app_beams(dir, "lib/demo/table.ex", """
+        defmodule MobDev.HarnessCallsTest.Table do
+          def a do
+            IO.puts(1)
+            :mob_nif.tap_xy(1, 2)
+          end
+        #{String.duplicate("\n", 3000)}
+          def far, do: :ok
+        end
+        """)
+
+      table = beam |> HarnessCalls.line_table() |> Tuple.to_list()
+
+      assert {"lib/demo/table.ex", 3} in table
+      assert {"lib/demo/table.ex", 4} in table
+      # Past 2047, a line takes the multi-byte compact form.
+      assert {"lib/demo/table.ex", 3007} in table
+    end
+  end
+
   describe "shipped/2" do
     test "screenshot/3 only with the iOS opt-in" do
       assert HarnessCalls.shipped(:ios, ios_release_screenshot: true) ==
