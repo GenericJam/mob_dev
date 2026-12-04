@@ -13,6 +13,20 @@
   files alone. `ios_orientations` still works for iOS alone; set with
   `orientations` it must agree, and the build refuses a mismatch.
   (`MobDev.AppOrientation`)
+- **`mix mob.insider`: observe the running dev app with
+  [Insider](https://hexdocs.pm/insider).** Without arguments it prints, for
+  each running node of the project, the `N=(--node ... --cookie-file ...)`
+  target for `insider-lab live` and the core commands (`capabilities --load`,
+  `welcome`, `start`, `mark`, `digest --since-mark`, `events`, `stop`).
+  `mix mob.insider OPERATION [ARGS...]` runs `insider-lab live OPERATION` on
+  the node (`--node` / `--device` choose among several) and exits with its
+  status. The cookie file is the project's private distribution cookie. Works
+  on iOS simulators and on Android emulators and phones after `mix mob.connect`;
+  physical iPhones are not supported (insider-lab observes only nodes on this
+  Mac). Dev and test builds only: the app needs
+  `if config_env() == :dev, do: config(:insider, :environment, :development)`,
+  and Insider refuses release builds. Needs the CLI:
+  `mix escript.install hex insider_lab`, with Mix's escripts directory on PATH.
 
 ### Changed
 
