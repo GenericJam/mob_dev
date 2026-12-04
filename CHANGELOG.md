@@ -54,6 +54,26 @@
   app is never restarted for you, since that would throw away the state a hot
   load keeps.
 
+- **iOS: a header change in mob rebuilds the objects that include it.** The
+  iOS build files compile ObjC and Swift with `xcrun` steps that zig tracked
+  only by their `.m` / `.swift` inputs, so after a header-only change in mob
+  (a property added to `ios/MobNode.h`) an incremental `mix mob.deploy
+  --native --ios` linked a stale `MobNode.o` and the app crashed with
+  `unrecognized selector`. mob_new's templates now give zig each compiler's
+  dependency file, and the native build adds the same lines to an app's
+  `ios/build.zig` and `ios/build_device.zig` generated before them, saying
+  so, and recompiles the ObjC and Swift objects once. A build file it can't
+  patch gets a warning saying what to port. (MOB-407)
+
+- **Android armeabi-v7a: apps generated before mob_new 0.6.19 now get FPU
+  float math in C.** Zig's `arm-linux-androideabi` is soft-float, so their
+  `build.zig` compiled every float op in C (`beam_jni.c`, C NIFs, SQLite) to a
+  compiler-rt call; mob_new 0.6.19's template passes `-mfloat-abi=softfp`
+  (Android's armeabi-v7a ABI: VFP instructions, link-compatible with the NDK's
+  libc and libm). The native build now adds it to such a `build.zig`'s
+  `addCObject` for 32-bit ARM targets, the way it adds the 16 KB page-size
+  flag. (MOB-521)
+
 ### Changed
 
 - `MobDev.HotPush.push_all/1` and `push_changed/2` return

@@ -539,30 +539,26 @@ defmodule MobDev.NativeBuild do
 
         IO.puts("  Compiling Android C objects via zig build (per-ABI)...")
 
+        patch_build_file(
+          build_zig,
+          &inject_page_size_flag/1,
+          "Added 16 KB page-size alignment to #{build_zig} " <>
+            "(Android 15+ / Play requirement; build.zig predated the flag).",
+          "Could not auto-add the 16 KB page-size flag to #{build_zig} — add " <>
+            "-Wl,-z,max-page-size=16384 to the -shared link manually, or regenerate " <>
+            "build.zig from mob_new."
+        )
+
         build_zig_src =
-          case inject_page_size_flag(File.read!(build_zig)) do
-            {:already, src} ->
-              src
-
-            {:patched, src} ->
-              File.write!(build_zig, src)
-
-              IO.puts(
-                "  Added 16 KB page-size alignment to #{build_zig} " <>
-                  "(Android 15+ / Play requirement; build.zig predated the flag)."
-              )
-
-              src
-
-            {:no_match, src} ->
-              IO.puts(
-                "  #{IO.ANSI.yellow()}Could not auto-add the 16 KB page-size flag to " <>
-                  "#{build_zig} — add -Wl,-z,max-page-size=16384 to the -shared link " <>
-                  "manually, or regenerate build.zig from mob_new.#{IO.ANSI.reset()}"
-              )
-
-              src
-          end
+          patch_build_file(
+            build_zig,
+            &inject_arm_softfp/1,
+            "Added -mfloat-abi=softfp for armeabi-v7a C to #{build_zig} (float math " <>
+              "on the FPU instead of compiler-rt calls; build.zig predated the flag).",
+            "Could not auto-add -mfloat-abi=softfp to #{build_zig}, so armeabi-v7a C " <>
+              "does float math in compiler-rt calls. Add it to every armeabi-v7a C " <>
+              "flag list (mob_new's template: float_abi_flags)."
+          )
 
         supported = Enum.filter(abis, &build_zig_supports_abi?(build_zig_src, &1))
 
@@ -739,17 +735,125 @@ defmodule MobDev.NativeBuild do
   # can't auto-fix). Pure; the caller writes the file + logs.
   @doc false
   @spec inject_page_size_flag(String.t()) :: {:already | :patched | :no_match, String.t()}
-  def inject_page_size_flag(build_zig_src) do
+  def inject_page_size_flag(build_zig_src),
+    do: inject_at(build_zig_src, "max-page-size", @shared_link, @shared_link_aligned)
+
+  # MOB-521. Zig's arm-linux-androideabi is soft-float, so clang lowers every
+  # float op in armeabi-v7a C to a compiler-rt call (__aeabi_fmul, ...). mob_new
+  # 0.6.19's template adds -mfloat-abi=softfp (VFP instructions, the soft calling
+  # convention: Android's armeabi-v7a ABI, link-compatible with the soft-float
+  # objects and the NDK's libc/libm). An app-owned build.zig from before that
+  # still builds soft-float. Every C object in every template version goes
+  # through addCObject's one `.flags = opts.c_flags,`, so the flag goes there,
+  # keyed on the module's target (clang rejects -mfloat-abi on arm64/x86_64).
+  @c_object_flags "        .flags = opts.c_flags,\n"
+  @c_object_flags_softfp ~S"""
+          // armeabi-v7a: VFP float math with the soft calling convention,
+          // Android's ABI; Zig's arm-linux-androideabi is soft-float (MOB-521).
+          .flags = if (opts.target.result.cpu.arch == .arm) std.mem.concat(b.allocator, []const u8, &.{ opts.c_flags, &.{"-mfloat-abi=softfp"} }) catch @panic("OOM") else opts.c_flags,
+  """
+
+  # Ensure the app's Android build.zig compiles armeabi-v7a C as softfp. Same
+  # statuses as inject_page_size_flag/1. Pure.
+  @doc false
+  @spec inject_arm_softfp(String.t()) :: {:already | :patched | :no_match, String.t()}
+  def inject_arm_softfp(build_zig_src),
+    do: inject_at(build_zig_src, "mfloat-abi", @c_object_flags, @c_object_flags_softfp)
+
+  # MOB-407. The iOS build files compile ObjC (addObjcObject) and Swift through
+  # `xcrun` Run steps, which zig tracks by their addFileArg inputs only: after
+  # a header-only change in mob's ios/*.h it reused the old object, and the app
+  # crashed on a missing selector. mob_new's templates now hand zig clang's
+  # dependency file and make the Swift step depend on mob's headers; these are
+  # those lines, verbatim, and the template lines they go next to: the end of
+  # addObjcObject, unchanged since the Swift step moved into build.zig, and the
+  # Swift step's glob of mob/ios, in every template that builds with current
+  # mob (MobRootView needs the glob's extra Swift files).
+  @objc_compile ~S"""
+      run.addArg("-c");
+      run.addFileArg(.{ .cwd_relative = opts.source });
+  """
+  @objc_depfile ~S"""
+      // MOB-407: addFileArg tracks only the .m. clang's dependency file names
+      // every header the compile read (mob's ios/*.h, OTP's, MobApp-Swift.h,
+      // the SDK's), so zig recompiles when one changes instead of reusing an
+      // object built against the old header.
+      run.addArgs(&.{ "-MD", "-MF" });
+      _ = run.addDepFileOutputArg2(b.fmt("{s}.d", .{opts.name}), .{});
+  """
+  @swift_glob ~S"""
+                  swift_run.addFileArg(.{ .cwd_relative = b.fmt("{s}/ios/{s}", .{ mob_dir, entry.name }) });
+              }
+  """
+  @swift_glob_headers ~S"""
+                  swift_run.addFileArg(.{ .cwd_relative = b.fmt("{s}/ios/{s}", .{ mob_dir, entry.name }) });
+              } else if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".h")) {
+                  // MOB-407: swiftc reads mob's headers through the bridging
+                  // header, which no addFileArg tracks; a header change must
+                  // rerun this step. (The frontend's dependency file isn't
+                  // usable: with 3+ inputs the driver rejects
+                  // -emit-dependencies-path.)
+                  swift_run.addFileInput(.{ .cwd_relative = b.fmt("{s}/ios/{s}", .{ mob_dir, entry.name }) });
+              }
+  """
+
+  # Ensure an iOS build file (build.zig / build_device.zig) rebuilds the ObjC
+  # and Swift objects when a header they read changes. `:patched` when either
+  # step was patched, `:no_match` when either can't be (the source still
+  # carries the other), else `:already`. Pure.
+  @doc false
+  @spec inject_ios_header_deps(String.t()) :: {:already | :patched | :no_match, String.t()}
+  def inject_ios_header_deps(src) do
+    {objc, src} = inject_at(src, ~s("-MF"), @objc_compile, @objc_depfile <> @objc_compile)
+    {swift, src} = inject_at(src, "swift_run.addFileInput(", @swift_glob, @swift_glob_headers)
+
     cond do
-      String.contains?(build_zig_src, "max-page-size") ->
-        {:already, build_zig_src}
-
-      String.contains?(build_zig_src, @shared_link) ->
-        {:patched, String.replace(build_zig_src, @shared_link, @shared_link_aligned)}
-
-      true ->
-        {:no_match, build_zig_src}
+      :no_match in [objc, swift] -> {:no_match, src}
+      :patched in [objc, swift] -> {:patched, src}
+      true -> {:already, src}
     end
+  end
+
+  # `:already` when `marker` is in the source, `:patched` with every `anchor`
+  # replaced, `:no_match` when neither is there.
+  defp inject_at(src, marker, anchor, replacement) do
+    cond do
+      String.contains?(src, marker) -> {:already, src}
+      String.contains?(src, anchor) -> {:patched, String.replace(src, anchor, replacement)}
+      true -> {:no_match, src}
+    end
+  end
+
+  # Applies an inject_* kernel to an app-owned build file, writes the file when
+  # the source changed (a `:no_match` from inject_ios_header_deps/1 can still
+  # carry one of its two patches), says what happened, and returns the new
+  # source.
+  defp patch_build_file(path, inject, patched_msg, no_match_msg) do
+    src = File.read!(path)
+    {status, new_src} = inject.(src)
+    if new_src != src, do: File.write!(path, new_src)
+
+    case status do
+      :already -> :ok
+      :patched -> IO.puts("  #{patched_msg}")
+      :no_match -> IO.puts("  #{IO.ANSI.yellow()}#{no_match_msg}#{IO.ANSI.reset()}")
+    end
+
+    new_src
+  end
+
+  defp patch_ios_header_deps(build_file) do
+    patch_build_file(
+      build_file,
+      &inject_ios_header_deps/1,
+      "Added header dependency tracking to #{build_file}: a header-only change in " <>
+        "mob reused stale objects (build file predated the fix). This build " <>
+        "recompiles the ObjC and Swift objects once.",
+      "Could not add header dependency tracking to #{build_file}, so a header-only " <>
+        "change in mob can reuse a stale object (crash: unrecognized selector). Port " <>
+        "addObjcObject's -MD -MF lines and the .h branch of the Swift step's mob/ios " <>
+        "glob from mob_new's ios templates, or delete ios/.zig-cache after updating mob."
+    )
   end
 
   @doc false
@@ -2967,6 +3071,7 @@ defmodule MobDev.NativeBuild do
          tflite_build
        ) do
     driver_tab = resolve_driver_tab_ios(mob_dir)
+    patch_ios_header_deps("ios/build.zig")
 
     # Plugin-contributed Swift sources + extra iOS frameworks gathered from
     # activated plugin manifests. Empty strings when no plugin contributes,
@@ -4529,6 +4634,7 @@ defmodule MobDev.NativeBuild do
          tflite_build
        ) do
     driver_tab = resolve_driver_tab_ios(mob_dir)
+    patch_ios_header_deps("ios/build_device.zig")
 
     # Plugin contributions, same as the sim path above.
     activated_plugins = MobDev.Plugin.activated()
