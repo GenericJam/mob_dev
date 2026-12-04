@@ -440,7 +440,8 @@ defmodule MobDev.IosLayoutPlist do
          Add to mob.exs (config :mob_dev):  orientations: :all
          or list all four in ios/Info.plist UISupportedInterfaceOrientations:
            #{Enum.join(@all_orientations, ", ")}
-         To keep the lock on purpose, set orientations: :#{locked}\
+         To keep the lock on purpose, set orientations: :#{locked} (iOS and
+         Android) or ios_orientations: :#{locked} (iOS only)\
          """}
     end
   end

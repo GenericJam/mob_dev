@@ -12,7 +12,9 @@
   edits its manifest by hand to lock Android. Unset leaves both platforms'
   files alone. `ios_orientations` still works for iOS alone; set with
   `orientations` it must agree, and the build refuses a mismatch.
-  (`MobDev.AppOrientation`)
+  (`MobDev.AppOrientation`) `mix mob.doctor`'s iOS orientation warning
+  offers both ways to keep a lock on purpose: `orientations` (iOS and
+  Android) or `ios_orientations` (iOS only).
 
 - **`mix mob.insider`: observe the running dev app with
   [Insider](https://hexdocs.pm/insider).** Without arguments it prints, for
