@@ -1,3 +1,18 @@
+## [Unreleased]
+
+### Fixed
+
+- **A failed Android install no longer wipes the app's data unless it has
+  to.** When `adb install -r` was rejected for any reason, `mix mob.deploy
+  --native` uninstalled the app and installed it fresh, clearing its data
+  (pairings, drafts, on-device identity), and said "signature or version
+  mismatch" whatever the cause. It now does the clean reinstall only for
+  `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (another signing key) and
+  `INSTALL_FAILED_VERSION_DOWNGRADE`, naming the code. Any other failure,
+  such as `INSTALL_FAILED_INSUFFICIENT_STORAGE` or an offline device, is
+  reported with its reason (and a hint to free space for the storage case),
+  and the installed app and its data are left alone.
+
 ## [0.7.38] - 2026-12-04
 
 ### Fixed

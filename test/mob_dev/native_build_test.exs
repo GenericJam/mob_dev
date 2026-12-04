@@ -2781,23 +2781,45 @@ defmodule MobDev.NativeBuildTest do
     end
   end
 
-  describe "needs_clean_reinstall?/2 (in-place install -r vs uninstall fallback)" do
-    test "false on a successful in-place reinstall — app data is preserved" do
-      refute NativeBuild.needs_clean_reinstall?("Success\n", 0)
+  describe "install_outcome/2 (in-place install -r, clean reinstall, or stop)" do
+    test ":ok on a successful in-place reinstall — app data is preserved" do
+      assert NativeBuild.install_outcome("Performing Streamed Install\nSuccess\n", 0) == :ok
     end
 
-    test "true on signature mismatch (INSTALL_FAILED_UPDATE_INCOMPATIBLE)" do
-      out = "adb: failed to install app.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"
-      assert NativeBuild.needs_clean_reinstall?(out, 1)
+    test "clean reinstall on signature mismatch (INSTALL_FAILED_UPDATE_INCOMPATIBLE)" do
+      out =
+        "adb: failed to install app.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: " <>
+          "Existing package com.x signatures do not match newer version; ignoring!]"
+
+      assert NativeBuild.install_outcome(out, 1) ==
+               {:clean_reinstall, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"}
     end
 
-    test "true on version downgrade (INSTALL_FAILED_VERSION_DOWNGRADE)" do
-      out = "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]"
-      assert NativeBuild.needs_clean_reinstall?(out, 1)
+    test "clean reinstall on version downgrade (INSTALL_FAILED_VERSION_DOWNGRADE)" do
+      assert NativeBuild.install_outcome("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]", 1) ==
+               {:clean_reinstall, "INSTALL_FAILED_VERSION_DOWNGRADE"}
     end
 
-    test "true on a non-zero exit even without an INSTALL_FAILED line" do
-      assert NativeBuild.needs_clean_reinstall?("error: device offline", 1)
+    test "no uninstall when the device is out of storage: the reason and a hint" do
+      out = "adb: failed to install app.apk: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
+
+      assert NativeBuild.install_outcome(out, 1) ==
+               {:failed, "INSTALL_FAILED_INSUFFICIENT_STORAGE"}
+
+      assert NativeBuild.install_failure_hint("INSTALL_FAILED_INSUFFICIENT_STORAGE") =~
+               "out of storage"
+    end
+
+    test "no uninstall on any other INSTALL_FAILED code, even with exit 0" do
+      assert NativeBuild.install_outcome("Failure [INSTALL_FAILED_INVALID_APK]", 0) ==
+               {:failed, "INSTALL_FAILED_INVALID_APK"}
+    end
+
+    test "no uninstall when adb itself fails; the reason is adb's last line" do
+      assert NativeBuild.install_outcome("* daemon started\nerror: device offline\n", 1) ==
+               {:failed, "error: device offline"}
+
+      assert NativeBuild.install_outcome("", 1) == {:failed, "adb exit 1"}
     end
   end
 
