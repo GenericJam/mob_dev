@@ -61,6 +61,27 @@ defmodule Mix.Tasks.Mob.DoctorTest do
     end
   end
 
+  # MOB-609
+  describe "__exqlite_build_check__/2 (pre-MOB-609 Android build.zig)" do
+    @required ~s|const exqlite_src = required(b, "exqlite_src", "Absolute path to deps/exqlite/c_src");|
+    @optional ~s|const exqlite_src = b.option([]const u8, "exqlite_src", "...") orelse "";|
+
+    test "no exqlite and a build.zig that requires the flag: a warning with the update" do
+      assert [{:warn, "exqlite option" <> _, problem, fix}] =
+               Mix.Tasks.Mob.Doctor.__exqlite_build_check__(nil, @required)
+
+      assert problem =~ "Android build fails"
+      assert fix =~ "Update build.zig and CMakeLists.txt"
+    end
+
+    test "an updated build.zig, or an app with exqlite, is fine" do
+      assert Mix.Tasks.Mob.Doctor.__exqlite_build_check__(nil, @optional) == []
+
+      assert Mix.Tasks.Mob.Doctor.__exqlite_build_check__("/app/deps/exqlite/c_src", @required) ==
+               []
+    end
+  end
+
   describe "__missing_plugin_options__/2 (pre-plugin build.zig detection)" do
     # The real declaration shape every template uses.
     @declared """

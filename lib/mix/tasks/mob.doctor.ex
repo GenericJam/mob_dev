@@ -739,6 +739,7 @@ defmodule Mix.Tasks.Mob.Doctor do
         check_compiled(),
         check_driver_tab(),
         check_plugin_build_options(),
+        check_exqlite_build_option(),
         check_ios_zig_build_root(),
         check_inactive_nif_plugins(),
         check_component_event_jni(),
@@ -1043,6 +1044,37 @@ defmodule Mix.Tasks.Mob.Doctor do
   def __missing_plugin_options__(content, required) do
     Enum.reject(required, &String.contains?(content, "\"#{&1}\""))
   end
+
+  # MOB-609. The native build passes -Dexqlite_src only when exqlite is in the
+  # dependency tree, and an Android build.zig scaffolded before that requires
+  # it: an app without exqlite fails the build. Say so before the build does.
+  @android_build_zig "android/app/src/main/jni/build.zig"
+
+  defp check_exqlite_build_option do
+    case File.read(@android_build_zig) do
+      {:ok, content} -> __exqlite_build_check__(MobDev.Exqlite.c_src(), content)
+      {:error, _} -> []
+    end
+  end
+
+  @doc false
+  # Pure kernel: the doctor result for exqlite's c_src (nil without exqlite)
+  # and the Android build.zig's source. Public for tests.
+  @spec __exqlite_build_check__(Path.t() | nil, String.t()) :: [tuple()]
+  def __exqlite_build_check__(nil, content) do
+    if MobDev.Exqlite.android_build_zig_requires_src?(content) do
+      [
+        {:warn, "exqlite option (#{@android_build_zig})",
+         "requires -Dexqlite_src, which the native build passes only when exqlite " <>
+           "is a dependency, so the Android build fails",
+         MobDev.Exqlite.android_template_upgrade()}
+      ]
+    else
+      []
+    end
+  end
+
+  def __exqlite_build_check__(_c_src, _content), do: []
 
   # Zig 0.17.0 removed `Build.build_root`. iOS templates generated against
   # 0.17.0-dev.269 still call `b.build_root.handle.openDir` to glob mob Swift

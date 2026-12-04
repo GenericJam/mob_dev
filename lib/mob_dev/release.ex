@@ -451,6 +451,10 @@ defmodule MobDev.Release do
       # MIX_ENV/MIX_TARGET make that `mix compile` use the same env: Mix
       # doesn't export MIX_ENV when the env comes from `preferred_envs`.
       {"MOB_BUILD_PATH", Mix.Project.build_path()},
+      # exqlite's c_src when the app depends on exqlite, else empty: the script
+      # builds and links the SQLite NIF only then, whatever `deps/` or
+      # `_build/` still hold from a removed dependency (MOB-609).
+      {"MOB_EXQLITE_SRC", MobDev.Exqlite.c_src() || ""},
       {"MIX_ENV", to_string(Mix.env())},
       {"MIX_TARGET", to_string(Mix.target())},
       screenshot_build_env(cfg),
@@ -828,7 +832,7 @@ defmodule MobDev.Release do
       cp "${MOB_RELEASE_APP_CONFIG:?MOB_RELEASE_APP_CONFIG not set}" "$BEAMS_DIR/mob_app_config.beam"
 
       SQLITE_STATIC_LIB=""
-      if [ -d "$BUILD_LIB/exqlite" ]; then
+      if [ -n "$MOB_EXQLITE_SRC" ]; then
           EXQLITE_VSN=$(grep '"exqlite"' mix.lock \
               | grep -o '"[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"' | head -1 | tr -d '"')
           [ -z "$EXQLITE_VSN" ] && EXQLITE_VSN=$(grep -o '{vsn,"[^"]*"}' \
@@ -839,7 +843,7 @@ defmodule MobDev.Release do
           cp "$BUILD_LIB"/exqlite/ebin/*.beam "$EXQLITE_LIB_DIR/ebin/"
           cp "$BUILD_LIB/exqlite/ebin/exqlite.app" "$EXQLITE_LIB_DIR/ebin/"
 
-          EXQLITE_SRC="deps/exqlite/c_src"
+          EXQLITE_SRC="$MOB_EXQLITE_SRC"
           BUILD_DIR_TMP="$MOB_RELEASE_SCRATCH/exqlite"
           mkdir -p "$BUILD_DIR_TMP"
           $CC -I "$EXQLITE_SRC" -I "$OTP_ROOT/$ERTS_VSN/include" \

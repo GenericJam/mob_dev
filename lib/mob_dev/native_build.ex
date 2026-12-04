@@ -752,6 +752,28 @@ defmodule MobDev.NativeBuild do
     end
   end
 
+  @doc false
+  # The Android build.zig's `-Dexqlite_src`, given `MobDev.Exqlite.c_src/0` and
+  # the build.zig's source. Without exqlite the build.zig builds no SQLite NIF;
+  # a libsqlite3_nif.so an earlier build installed in jniLibs/<abi>/ is deleted
+  # too, since Gradle packages whatever is there. A build.zig scaffolded before
+  # MOB-609 still requires the flag, so without exqlite it's an error that says
+  # how to update it, instead of zig's bare "-Dexqlite_src=... is required".
+  # Public for tests.
+  @spec android_exqlite_args(Path.t() | nil, Path.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, String.t()}
+  def android_exqlite_args(nil, jni_libs_abi, build_zig_src) do
+    if MobDev.Exqlite.android_build_zig_requires_src?(build_zig_src) do
+      {:error, MobDev.Exqlite.android_template_upgrade()}
+    else
+      File.rm(Path.join(jni_libs_abi, "libsqlite3_nif.so"))
+      {:ok, []}
+    end
+  end
+
+  def android_exqlite_args(c_src, _jni_libs_abi, _build_zig_src),
+    do: {:ok, ["-Dexqlite_src=#{c_src}"]}
+
   defp run_zig_android_objects(
          build_zig,
          abi,
@@ -803,8 +825,7 @@ defmodule MobDev.NativeBuild do
       "-Dproject_jni_dir=#{project_jni_dir}",
       "-Dndk_sysroot=#{sysroot}",
       "-Dapp_name=#{app_name}",
-      "-Dproject_root=#{project_root}",
-      "-Dexqlite_src=#{Path.join(project_root, "deps/exqlite/c_src")}"
+      "-Dproject_root=#{project_root}"
     ]
 
     # Only emit -Dplugin_* when non-empty. A plugin-aware build.zig defaults
@@ -839,9 +860,12 @@ defmodule MobDev.NativeBuild do
       end
 
     with :ok <- check_ndk_sysroot(sysroot),
+         {:ok, exqlite_args} <-
+           android_exqlite_args(MobDev.Exqlite.c_src(), jni_libs_abi, File.read!(build_zig)),
          {:ok, plugin_archives} <- plugin_archive_result do
       args =
         base_args ++
+          exqlite_args ++
           plugin_args ++
           nif_args_no_root ++
           nxeigen_zig_args_android(nxeigen_archive) ++
@@ -2230,7 +2254,7 @@ defmodule MobDev.NativeBuild do
 
   defp install_exqlite_otp_lib(otp_root) do
     ebin = Path.join(["_build", "dev", "lib", "exqlite", "ebin"])
-    vsn = detect_dep_version("exqlite")
+    vsn = if MobDev.Exqlite.c_src(), do: detect_dep_version("exqlite")
 
     case install_exqlite_decision(vsn, ebin) do
       :noop ->
@@ -2284,52 +2308,55 @@ defmodule MobDev.NativeBuild do
   end
 
   defp cross_compile_exqlite_nif_sim(otp_root, erts_vsn, sdkroot) do
-    if File.dir?("deps/exqlite/c_src") do
-      vsn = detect_dep_version("exqlite")
-      out_so = Path.join([otp_root, "lib/exqlite-#{vsn}/priv/sqlite3_nif.so"])
-      IO.puts("  === Cross-compiling sqlite3_nif.so for iOS simulator")
+    case MobDev.Exqlite.c_src() do
+      nil -> :ok
+      c_src -> cross_compile_exqlite_nif_sim(c_src, otp_root, erts_vsn, sdkroot)
+    end
+  end
 
-      # The macOS-compiled NIF from `mix deps.compile` is incompatible with
-      # the iOS sim (wrong platform tag). Recompile against iphonesimulator
-      # SDK so dlopen succeeds inside the simulator process.
-      args =
+  defp cross_compile_exqlite_nif_sim(c_src, otp_root, erts_vsn, sdkroot) do
+    vsn = detect_dep_version("exqlite")
+    out_so = Path.join([otp_root, "lib/exqlite-#{vsn}/priv/sqlite3_nif.so"])
+    IO.puts("  === Cross-compiling sqlite3_nif.so for iOS simulator")
+
+    # The macOS-compiled NIF from `mix deps.compile` is incompatible with
+    # the iOS sim (wrong platform tag). Recompile against iphonesimulator
+    # SDK so dlopen succeeds inside the simulator process.
+    args =
+      [
+        "-sdk",
+        "iphonesimulator",
+        "cc",
+        "-arch",
+        "arm64",
+        "-mios-simulator-version-min=17.0",
+        "-isysroot",
+        sdkroot,
+        "-Os",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-dynamiclib",
+        "-undefined",
+        "dynamic_lookup",
+        "-I",
+        c_src,
+        "-I",
+        "#{otp_root}/#{erts_vsn}/include",
+        "-I",
+        "#{otp_root}/#{erts_vsn}/include/aarch64-apple-iossimulator"
+      ] ++
+        MobDev.Exqlite.cflags() ++
         [
-          "-sdk",
-          "iphonesimulator",
-          "cc",
-          "-arch",
-          "arm64",
-          "-mios-simulator-version-min=17.0",
-          "-isysroot",
-          sdkroot,
-          "-Os",
-          "-ffunction-sections",
-          "-fdata-sections",
-          "-dynamiclib",
-          "-undefined",
-          "dynamic_lookup",
-          "-I",
-          "deps/exqlite/c_src",
-          "-I",
-          "#{otp_root}/#{erts_vsn}/include",
-          "-I",
-          "#{otp_root}/#{erts_vsn}/include/aarch64-apple-iossimulator"
-        ] ++
-          MobDev.Exqlite.cflags() ++
-          [
-            "-Wno-#warnings",
-            "deps/exqlite/c_src/sqlite3_nif.c",
-            "deps/exqlite/c_src/sqlite3.c",
-            "-o",
-            out_so
-          ]
+          "-Wno-#warnings",
+          Path.join(c_src, "sqlite3_nif.c"),
+          Path.join(c_src, "sqlite3.c"),
+          "-o",
+          out_so
+        ]
 
-      case System.cmd("xcrun", args, stderr_to_stdout: true, into: IO.stream()) do
-        {_, 0} -> :ok
-        {_, _} -> {:error, "exqlite NIF cross-compile failed for iOS sim"}
-      end
-    else
-      :ok
+    case System.cmd("xcrun", args, stderr_to_stdout: true, into: IO.stream()) do
+      {_, 0} -> :ok
+      {_, _} -> {:error, "exqlite NIF cross-compile failed for iOS sim"}
     end
   end
 
@@ -3396,66 +3423,69 @@ defmodule MobDev.NativeBuild do
   # spot_check_app_beams) are shared.
 
   defp cross_compile_exqlite_nif_device(otp_root, erts_vsn, sdkroot) do
-    if File.dir?("deps/exqlite/c_src") do
-      vsn = detect_dep_version("exqlite")
-      out_a = Path.join([otp_root, "lib/exqlite-#{vsn}/priv/sqlite3_nif.a"])
-      IO.puts("  === Building sqlite3_nif.a (static NIF for iOS device)")
-
-      with_temp_build_dir("exqlite", fn build_dir_tmp ->
-        nif_o = Path.join(build_dir_tmp, "sqlite3_nif.o")
-        sqlite_o = Path.join(build_dir_tmp, "sqlite3.o")
-
-        common_cc = [
-          "-arch",
-          "arm64",
-          "-miphoneos-version-min=17.0",
-          "-isysroot",
-          sdkroot,
-          "-Os",
-          "-ffunction-sections",
-          "-fdata-sections"
-        ]
-
-        with :ok <-
-               run_cc(
-                 common_cc ++
-                   [
-                     "-I",
-                     "deps/exqlite/c_src",
-                     "-I",
-                     "#{otp_root}/#{erts_vsn}/include",
-                     "-I",
-                     "#{otp_root}/#{erts_vsn}/include/internal"
-                   ] ++
-                   MobDev.Exqlite.cflags() ++
-                   [
-                     "-DSTATIC_ERLANG_NIF_LIBNAME=sqlite3_nif",
-                     "-Wno-#warnings",
-                     "-c",
-                     "deps/exqlite/c_src/sqlite3_nif.c",
-                     "-o",
-                     nif_o
-                   ]
-               ),
-             :ok <-
-               run_cc(
-                 common_cc ++
-                   ["-I", "deps/exqlite/c_src"] ++
-                   MobDev.Exqlite.cflags() ++
-                   [
-                     "-Wno-#warnings",
-                     "-c",
-                     "deps/exqlite/c_src/sqlite3.c",
-                     "-o",
-                     sqlite_o
-                   ]
-               ) do
-          run_ar(["rcs", out_a, nif_o, sqlite_o])
-        end
-      end)
-    else
-      :ok
+    case MobDev.Exqlite.c_src() do
+      nil -> :ok
+      c_src -> cross_compile_exqlite_nif_device(c_src, otp_root, erts_vsn, sdkroot)
     end
+  end
+
+  defp cross_compile_exqlite_nif_device(c_src, otp_root, erts_vsn, sdkroot) do
+    vsn = detect_dep_version("exqlite")
+    out_a = Path.join([otp_root, "lib/exqlite-#{vsn}/priv/sqlite3_nif.a"])
+    IO.puts("  === Building sqlite3_nif.a (static NIF for iOS device)")
+
+    with_temp_build_dir("exqlite", fn build_dir_tmp ->
+      nif_o = Path.join(build_dir_tmp, "sqlite3_nif.o")
+      sqlite_o = Path.join(build_dir_tmp, "sqlite3.o")
+
+      common_cc = [
+        "-arch",
+        "arm64",
+        "-miphoneos-version-min=17.0",
+        "-isysroot",
+        sdkroot,
+        "-Os",
+        "-ffunction-sections",
+        "-fdata-sections"
+      ]
+
+      with :ok <-
+             run_cc(
+               common_cc ++
+                 [
+                   "-I",
+                   c_src,
+                   "-I",
+                   "#{otp_root}/#{erts_vsn}/include",
+                   "-I",
+                   "#{otp_root}/#{erts_vsn}/include/internal"
+                 ] ++
+                 MobDev.Exqlite.cflags() ++
+                 [
+                   "-DSTATIC_ERLANG_NIF_LIBNAME=sqlite3_nif",
+                   "-Wno-#warnings",
+                   "-c",
+                   Path.join(c_src, "sqlite3_nif.c"),
+                   "-o",
+                   nif_o
+                 ]
+             ),
+           :ok <-
+             run_cc(
+               common_cc ++
+                 ["-I", c_src] ++
+                 MobDev.Exqlite.cflags() ++
+                 [
+                   "-Wno-#warnings",
+                   "-c",
+                   Path.join(c_src, "sqlite3.c"),
+                   "-o",
+                   sqlite_o
+                 ]
+             ) do
+        run_ar(["rcs", out_a, nif_o, sqlite_o])
+      end
+    end)
   end
 
   defp run_cc(args) do
@@ -4923,14 +4953,17 @@ defmodule MobDev.NativeBuild do
     :ok
   end
 
+  # The device build's `-Dsqlite_static_lib`, and through `-Dsqlite_static` the
+  # static NIF table's sqlite3_nif row: the `.a` this build made, never one
+  # another build left in the shared OTP cache (MOB-609).
   defp sqlite_device_static_path(otp_root) do
-    case detect_dep_version("exqlite") do
-      nil ->
-        nil
-
-      vsn ->
+    case MobDev.Exqlite.c_src() && detect_dep_version("exqlite") do
+      vsn when is_binary(vsn) ->
         path = Path.join([otp_root, "lib/exqlite-#{vsn}/priv/sqlite3_nif.a"])
-        if File.exists?(path), do: path, else: nil
+        if File.exists?(path), do: path
+
+      _ ->
+        nil
     end
   end
 

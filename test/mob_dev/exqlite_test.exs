@@ -8,6 +8,26 @@ defmodule MobDev.ExqliteTest do
 
   alias MobDev.Exqlite
 
+  # MOB-609: an app without exqlite must build no SQLite NIF. The predicate is
+  # the dependency tree, not what deps/ or _build/ still hold.
+  describe "c_src/1" do
+    test "exqlite in the tree, directly or through ecto_sqlite3: its c_src" do
+      assert Exqlite.c_src(%{exqlite: "/app/deps/exqlite"}) == "/app/deps/exqlite/c_src"
+
+      assert Exqlite.c_src(%{ecto_sqlite3: "/app/deps/ecto_sqlite3", exqlite: "/v/exqlite"}) ==
+               "/v/exqlite/c_src"
+    end
+
+    test "exqlite not in the tree: nil" do
+      assert Exqlite.c_src(%{mob: "/app/deps/mob"}) == nil
+      assert Exqlite.c_src(%{}) == nil
+    end
+
+    test "defaults to this project's tree" do
+      assert File.regular?(Path.join(Exqlite.c_src(), "sqlite3_nif.c"))
+    end
+  end
+
   test "the define set enables FTS5" do
     assert "-DSQLITE_ENABLE_FTS5=1" in Exqlite.cflags()
   end
