@@ -207,9 +207,18 @@ defmodule MobDev.Insider do
   @doc """
   The `insider-lab` arguments for `operation` on `node`, with `rest` after the
   target. Without a node (`targets_node?/1` false) there is no target.
+
+  `reports` takes subcommands (`reports submit`), which insider-lab expects
+  before any flag: the leading positional arguments of `rest` stay right after
+  the operation and the target follows them.
   """
   @spec command(String.t(), String.t() | nil, String.t() | nil, [String.t()]) :: [String.t()]
   def command(operation, nil, _cookie_file, rest), do: ["live", operation | rest]
+
+  def command("reports", node, cookie_file, rest) do
+    {subcommands, flags} = Enum.split_while(rest, &(not String.starts_with?(&1, "-")))
+    ["live", "reports" | subcommands] ++ ["--node", node, "--cookie-file", cookie_file | flags]
+  end
 
   def command(operation, node, cookie_file, rest),
     do: ["live", operation, "--node", node, "--cookie-file", cookie_file | rest]

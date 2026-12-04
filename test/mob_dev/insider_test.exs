@@ -147,6 +147,14 @@ defmodule MobDev.InsiderTest do
     test "without a node there is no target" do
       assert Insider.command("help", nil, nil, ~w(start)) == ~w(live help start)
     end
+
+    test "reports keeps its subcommand before the target, as insider-lab requires" do
+      assert Insider.command("reports", "n@127.0.0.1", @cookie_file, ~w(submit --dry-run)) ==
+               ~w(live reports submit --node n@127.0.0.1 --cookie-file #{@cookie_file} --dry-run)
+
+      assert Insider.command("reports", "n@127.0.0.1", @cookie_file, ~w(--session live-3)) ==
+               ~w(live reports --node n@127.0.0.1 --cookie-file #{@cookie_file} --session live-3)
+    end
   end
 
   describe "targets_node?/1" do
