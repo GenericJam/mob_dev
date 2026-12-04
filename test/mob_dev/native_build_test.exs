@@ -1283,7 +1283,7 @@ defmodule MobDev.NativeBuildTest do
                ~r{<key>com.apple.developer.team-identifier</key>\s*<string>Q89CW299G8</string>}
 
       assert xml =~ ~r{<key>get-task-allow</key>\s*<true/>\s*</dict>\s*</plist>\s*\z}
-      assert length(String.split(xml, "</dict>")) == 2
+      assert [_, _] = String.split(xml, "</dict>")
     end
 
     test "keys the project sets win and are not duplicated" do
@@ -1302,7 +1302,7 @@ defmodule MobDev.NativeBuildTest do
       assert xml =~ "<false/>"
       assert xml =~ "<string>OTHER.com.x.push</string>"
       refute xml =~ "<string>T.com.x.push</string>"
-      assert length(String.split(xml, "get-task-allow")) == 2
+      assert [_, _] = String.split(xml, "get-task-allow")
     end
 
     test "a complete file comes back unchanged" do
