@@ -1293,9 +1293,19 @@ Create `ios/<AppName>.entitlements` in your project root:
 </plist>
 ```
 
-When this file is present, `mix mob.deploy --native` uses it verbatim (no
-auto-mirroring). Use `development` for Xcode/mob development builds and
-`production` for App Store / TestFlight production builds.
+When this file is present, `mix mob.deploy --native` signs with it (no
+auto-mirroring), adding `application-identifier`, `com.apple.developer.team-identifier`
+and `get-task-allow` when the file leaves them out; keys the file sets are kept.
+So the file `mix mob.enable notifications` writes, holding only `aps-environment`,
+is enough. Use `development` here.
+
+### TestFlight / App Store builds
+
+`mix mob.release --ios` copies `aps-environment` from the App Store
+provisioning profile into the signing entitlements (`production` when the App
+ID has Push Notifications). If the project declares push but the profile does
+not grant it, the release prints a warning: enable Push Notifications on the App
+ID and regenerate the App Store profile.
 
 ### Verifying entitlements on a built app
 

@@ -1331,21 +1331,20 @@ defmodule MobDev.Release do
       cp "$PROFILE" "$APP/embedded.mobileprovision"
 
       echo "=== Code signing (distribution, no get-task-allow) ==="
+      # Push needs aps-environment in the binary's signing entitlements; the
+      # profile granting it is not enough. Copy the App Store profile's value
+      # (production when the App ID has Push) so APNs hands out a token
+      # (MOB-612). Without the grant the key stays out, as before.
+      APS_ENV=""
+      PROFILE_PLIST="$BUILD_DIR/mob_release_profile.plist"
+      if security cms -D -i "$APP/embedded.mobileprovision" -o "$PROFILE_PLIST" >/dev/null 2>&1; then
+          APS_ENV=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:aps-environment" "$PROFILE_PLIST" 2>/dev/null || true)
+      fi
+      rm -f "$PROFILE_PLIST"
       ENTITLEMENTS_FILE="$BUILD_DIR/mob_release.entitlements"
-      cat > "$ENTITLEMENTS_FILE" << ENTEOF
-      <?xml version="1.0" encoding="UTF-8"?>
-      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-      <plist version="1.0">
-      <dict>
-          <key>application-identifier</key>
-          <string>${TEAM_ID}.${BUNDLE_ID}</string>
-          <key>com.apple.developer.team-identifier</key>
-          <string>${TEAM_ID}</string>
-          <key>beta-reports-active</key>
-          <true/>
-      </dict>
-      </plist>
-      ENTEOF
+      """ <>
+      release_entitlements_sh() <>
+      ~S"""
       codesign --force --sign "$SIGN_IDENTITY" \
           --entitlements "$ENTITLEMENTS_FILE" \
           --timestamp \
@@ -1384,6 +1383,50 @@ defmodule MobDev.Release do
 
       echo "=== Done: $IPA_PATH ($(du -h "$IPA_PATH" | cut -f1)) ==="
       """
+  end
+
+  @doc false
+  # The part of `release_device.sh` that writes the distribution signing
+  # entitlements to `$ENTITLEMENTS_FILE` from `$TEAM_ID`, `$BUNDLE_ID` and
+  # `$APS_ENV` (the App Store profile's aps-environment, empty when it grants
+  # none; anything but production/development is dropped), and warns when
+  # ios/*.entitlements declares push the profile doesn't grant. Public so a
+  # test can run it on its own.
+  @spec release_entitlements_sh() :: String.t()
+  def release_entitlements_sh do
+    ~S"""
+    case "$APS_ENV" in
+        production|development) ;;
+        *) APS_ENV="" ;;
+    esac
+    if [ -n "$APS_ENV" ]; then
+        echo "  aps-environment: $APS_ENV (granted by the App Store profile)"
+    elif grep -qs "aps-environment" ios/*.entitlements; then
+        echo "WARNING: ios/*.entitlements declares aps-environment but the App Store profile"
+        echo "         does not grant it: push will not work in this build. Enable Push"
+        echo "         Notifications on the App ID, then regenerate the App Store profile."
+    fi
+    APS_ENTRY=""
+    if [ -n "$APS_ENV" ]; then
+        APS_ENTRY="    <key>aps-environment</key>
+        <string>${APS_ENV}</string>"
+    fi
+    cat > "$ENTITLEMENTS_FILE" << ENTEOF
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+        <key>application-identifier</key>
+        <string>${TEAM_ID}.${BUNDLE_ID}</string>
+        <key>com.apple.developer.team-identifier</key>
+        <string>${TEAM_ID}</string>
+        <key>beta-reports-active</key>
+        <true/>
+    ${APS_ENTRY}
+    </dict>
+    </plist>
+    ENTEOF
+    """
   end
 
   @doc false

@@ -1,5 +1,26 @@
 ## [Unreleased]
 
+### Fixed
+
+- **Push notifications in TestFlight / App Store builds.** `mix mob.release
+  --ios` now signs the app with the `aps-environment` its App Store
+  provisioning profile grants (`production` when the App ID has Push
+  Notifications). Before, release builds never had it, so iOS refused to hand
+  out a push token. A profile without push leaves the key out as before; if
+  `ios/*.entitlements` declares push but the profile doesn't grant it, the
+  release warns. (MOB-612)
+
+- **Device builds after `mix mob.enable notifications`.** The
+  `ios/<app>.entitlements` that `mix mob.enable notifications` creates holds
+  only `aps-environment`, and device builds signed with it as is, without the
+  app id, team id and debugging entitlements: Keychain calls failed
+  (`errSecMissingEntitlement`, -34018) and debuggers could not attach. Device
+  builds now sign with a copy that adds `application-identifier`,
+  `com.apple.developer.team-identifier` and `get-task-allow` when the file
+  leaves them out; keys the file sets are kept, and the file itself is not
+  changed. A device build also warns when the file's `aps-environment` is not
+  the one the provisioning profile grants. (MOB-612)
+
 ## [0.7.37] - 2026-12-04
 
 ### Added

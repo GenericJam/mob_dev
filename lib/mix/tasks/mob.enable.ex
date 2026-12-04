@@ -79,7 +79,9 @@ defmodule Mix.Tasks.Mob.Enable do
 
   - iOS: creates `ios/<app>.entitlements` with `aps-environment: development`.
     After running, execute `mix mob.provision` so Xcode downloads a push-capable
-    provisioning profile. Then call `Mob.Permissions.request(socket, :notifications)`
+    provisioning profile. Device builds sign with this file plus the app id,
+    team id and debugging keys it leaves out; `mix mob.release --ios` signs with
+    the App Store profile's `aps-environment` (`production`). Then call `Mob.Permissions.request(socket, :notifications)`
     and `Mob.Notify.register_push(socket)` at runtime to obtain a device token.
   - Android: runtime only — `POST_NOTIFICATIONS` is requested at runtime, no
     manifest key needed.
