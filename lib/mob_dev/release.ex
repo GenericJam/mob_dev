@@ -1341,17 +1341,6 @@ defmodule MobDev.Release do
           APS_ENV=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:aps-environment" "$PROFILE_PLIST" 2>/dev/null || true)
       fi
       rm -f "$PROFILE_PLIST"
-      case "$APS_ENV" in
-          production|development) ;;
-          *) APS_ENV="" ;;
-      esac
-      if [ -n "$APS_ENV" ]; then
-          echo "  aps-environment: $APS_ENV (granted by the App Store profile)"
-      elif grep -qs "aps-environment" ios/*.entitlements; then
-          echo "WARNING: ios/*.entitlements declares aps-environment but the App Store profile"
-          echo "         does not grant it: push will not work in this build. Enable Push"
-          echo "         Notifications on the App ID, then regenerate the App Store profile."
-      fi
       ENTITLEMENTS_FILE="$BUILD_DIR/mob_release.entitlements"
       """ <>
       release_entitlements_sh() <>
@@ -1400,10 +1389,23 @@ defmodule MobDev.Release do
   # The part of `release_device.sh` that writes the distribution signing
   # entitlements to `$ENTITLEMENTS_FILE` from `$TEAM_ID`, `$BUNDLE_ID` and
   # `$APS_ENV` (the App Store profile's aps-environment, empty when it grants
-  # none). Public so a test can run it on its own.
+  # none; anything but production/development is dropped), and warns when
+  # ios/*.entitlements declares push the profile doesn't grant. Public so a
+  # test can run it on its own.
   @spec release_entitlements_sh() :: String.t()
   def release_entitlements_sh do
     ~S"""
+    case "$APS_ENV" in
+        production|development) ;;
+        *) APS_ENV="" ;;
+    esac
+    if [ -n "$APS_ENV" ]; then
+        echo "  aps-environment: $APS_ENV (granted by the App Store profile)"
+    elif grep -qs "aps-environment" ios/*.entitlements; then
+        echo "WARNING: ios/*.entitlements declares aps-environment but the App Store profile"
+        echo "         does not grant it: push will not work in this build. Enable Push"
+        echo "         Notifications on the App ID, then regenerate the App Store profile."
+    fi
     APS_ENTRY=""
     if [ -n "$APS_ENV" ]; then
         APS_ENTRY="    <key>aps-environment</key>

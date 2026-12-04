@@ -223,6 +223,10 @@ defmodule MobDev.ReleaseScriptTest do
       refute xml =~ "get-task-allow"
     end
 
+    test "drops an aps-environment value that is neither production nor development" do
+      refute release_entitlements("foo<") =~ "aps-environment"
+    end
+
     test "omits aps-environment when the profile grants none" do
       xml = release_entitlements("")
       refute xml =~ "aps-environment"

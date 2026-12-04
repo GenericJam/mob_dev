@@ -6605,8 +6605,8 @@ defmodule MobDev.NativeBuild do
           IO.puts(
             "  #{IO.ANSI.yellow()}⚠  #{project_entitlements} sets aps-environment " <>
               "#{project_aps} but the provisioning profile grants " <>
-              "#{profile_aps || "none"}: install or push may fail. " <>
-              "Use #{profile_aps || "development"} or re-run mix mob.provision.#{IO.ANSI.reset()}"
+              "#{profile_aps || "none (or it could not be read)"}: install or push may fail. " <>
+              aps_mismatch_advice(profile_aps) <> IO.ANSI.reset()
           )
         end
 
@@ -6614,6 +6614,11 @@ defmodule MobDev.NativeBuild do
         :ok
     end
   end
+
+  defp aps_mismatch_advice(nil),
+    do: "Enable push with mix mob.provision, or remove the key."
+
+  defp aps_mismatch_advice(profile_aps), do: "Use #{profile_aps} in the file."
 
   defp read_aps_environment(profile_path) do
     # `security cms -D -i <profile>` decodes the CMS-wrapped XML plist;
