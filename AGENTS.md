@@ -953,21 +953,25 @@ of the operations you actually need.
 (`insider-lab`, `mix escript.install hex insider_lab`) at the project's node:
 without arguments it prints the `N=(--node ... --cookie-file ...)` line and the
 core `insider-lab live` commands; `mix mob.insider OPERATION [ARGS...]` runs
-one (`help`, `report` without a target; `reports` only with `--node`/`--device`). Dev builds deployed with
-`mix mob.deploy` only: the app needs
-`if config_env() == :dev, do: config(:insider, :environment, :development)`
-(Mix never runs on a device, so Insider can't tell the environment otherwise).
-`mix mob.release` also runs in MIX_ENV=dev (mob_dev is `only: :dev` in
-generated apps), so that branch reaches releases too; the release paths bake
-the config with `MobDev.AppConfig`'s `release: true`, which forces
-`:insider` to `[environment: :production]`, and write it outside `_build`
+one (`help`, `report` without a target; `reports` only with
+`--node`/`--device`). Dev builds deployed with `mix mob.deploy` only. The app
+needs no `:insider` dependency (`capabilities --load` pushes it into the node)
+and no config: Insider decides its environment from the node, Mix never runs
+on a device, and an app that configures `:insider` without depending on it
+gets Mix's "application that does not really exist" warning on every
+`mix run`/`iex -S mix`, which agents then delete. So `MobDev.AppConfig` sets it
+in the baked config: `env: :dev` (not a release) merges
+`environment: :development` unless the app set one; `release: true` replaces
+`:insider` with `[environment: :production]`; other envs get nothing.
+`mix mob.release` runs in MIX_ENV=dev (mob_dev is `only: :dev` in generated
+apps), so the release override is what keeps releases unobservable. The
+release paths write it outside `_build`
 (where a concurrent `mix mob.watch` rewrites the dev one): iOS into the
 release's scratch dir, copied by `release_device.sh` over the ebin's copy
 (`MOB_RELEASE_APP_CONFIG`); Android into the staging copy
 (`ReleaseAndroid.add_app_beams!`). Keep it that way when touching either path:
 a release that opts into distribution would otherwise be observable on real
-user data. No `:insider` dependency: `capabilities --load`
-pushes it into the node. The cookie file is
+user data. The cookie file is
 `MobDev.DistCookie.default_path(bundle_id)`. Nodes come from the Mac's EPMD
 (`Tunnel.epmd_names/0`): simulators, and Android only after
 `mob.connect --no-iex` made the tunnels. insider-lab refuses non-loopback nodes

@@ -23,13 +23,19 @@ defmodule MobDev.AppConfig do
       **It is evaluated on the host, at build time**, not on the device at
       boot: `System.get_env/1` there reads the developer's environment.
     * minus `:mob_dev`, which is host tooling configuration.
-    * for a release (`release: true`), `:insider` replaced by
-      `[environment: :production]`. A generated app declares mob_dev
-      `only: :dev`, so `mix mob.release` runs in the dev Mix env and its
-      `config_env() == :dev` branches apply, including the
-      `config :insider, :environment, :development` that lets Insider observe
-      a dev build. Forcing production makes Insider refuse every release
-      build, whatever the app's config says.
+    * Insider's environment ([Insider](https://hexdocs.pm/insider) decides it
+      from the node, and Mix never runs on a device), so the app needs no
+      `:insider` config, which Mix would warn about in an app that doesn't
+      depend on Insider:
+      * a dev build (`env: :dev`, not a release) gets
+        `environment: :development` merged into the app's `:insider` config,
+        unless that sets `:environment` itself; other keys
+        (`:live_disclosure`) are kept;
+      * a release (`release: true`) gets `:insider` replaced by
+        `[environment: :production]`, whatever the app sets. A generated app
+        declares mob_dev `only: :dev`, so `mix mob.release` runs in the dev
+        Mix env; production makes Insider refuse every release build;
+      * any other Mix env (`:test`, `:prod`) gets nothing added.
 
   The config is embedded with `:erlang.term_to_binary/2` and decoded by
   `config/0`, so values `Macro.escape/1` can't turn into literals (tuples of
@@ -60,6 +66,9 @@ defmodule MobDev.AppConfig do
   # Insider's config in a release: production, which Insider never observes.
   @release_insider [environment: :production]
 
+  # Insider's environment in a dev build, unless the app sets one.
+  @dev_insider_environment :development
+
   @typedoc "`{app, key}` of a value dropped as non-portable, with the reason."
   @type skipped :: {atom(), atom(), String.t()}
 
@@ -72,8 +81,8 @@ defmodule MobDev.AppConfig do
 
   Options: `:config_path` (default: the project's `:config_path`), `:env`
   (default `Mix.env()`), `:target` (default `Mix.target()`), `:release`
-  (default `false`; `true` forces Insider's environment to production, see
-  the module doc).
+  (default `false`). `:env` and `:release` also decide Insider's environment,
+  see the module doc.
 
   Returns `{config, skipped}`; `skipped` lists the keys dropped because their
   value is non-portable.
@@ -89,12 +98,23 @@ defmodule MobDev.AppConfig do
     |> read_file(env, target)
     |> Config.Reader.merge(read_file(runtime_path, env, target))
     |> Keyword.drop(@host_only_apps)
-    |> release_overrides(Keyword.get(opts, :release, false))
+    |> insider_environment(env, Keyword.get(opts, :release, false))
     |> portable()
   end
 
-  defp release_overrides(config, false), do: config
-  defp release_overrides(config, true), do: Keyword.put(config, :insider, @release_insider)
+  defp insider_environment(config, _env, true),
+    do: Keyword.put(config, :insider, @release_insider)
+
+  defp insider_environment(config, :dev, false) do
+    Keyword.update(
+      config,
+      :insider,
+      [environment: @dev_insider_environment],
+      &Keyword.put_new(&1, :environment, @dev_insider_environment)
+    )
+  end
+
+  defp insider_environment(config, _env, false), do: config
 
   @doc """
   Compiles `config` into the `mob_app_config` module's BEAM bytes.

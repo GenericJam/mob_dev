@@ -994,20 +994,18 @@ mix mob.insider help start            # an operation's flags (no target needed)
 The operation comes first; `--node NODE` or `--device PATTERN` choose among
 several running nodes.
 
-**Dev builds only**, deployed with `mix mob.deploy`. Insider trusts only the
-node's own environment, and Mix doesn't run on a device, so the app's
-`config/config.exs` carries this line (apps from `mix mob.new` have it):
+**Dev builds only**, deployed with `mix mob.deploy`. The app needs no Insider
+dependency and no config. Insider trusts only the node's own environment, and
+Mix doesn't run on a device, so mob_dev (0.7.37 or later) sets it in the config
+it bakes into the build: development for a dev build, production for a
+`mix mob.release` build, which Insider refuses. An environment the app sets
+itself wins in a dev build, never in a release.
 
-```elixir
-if config_env() == :dev, do: config(:insider, :environment, :development)
-```
-
-`mix mob.release` runs in the dev Mix env as well (mob_dev is a dev-only
-dependency), so that branch would apply to it too; mob_dev bakes release builds
-with Insider's environment forced to production instead, and Insider refuses
-them. A dev node discloses values richly on the assumption that it holds no
-real personal data; if it does, also set
-`config :insider, :live_disclosure, :strict`.
+A dev node discloses values richly on the assumption that it holds no real
+personal data. If it does, add the dependency `{:insider, "~> 0.1", only: :dev}`
+and `if config_env() == :dev, do: config(:insider, :live_disclosure, :strict)`.
+Keep both dev-only: Mix warns about configuration for an application that
+isn't a dependency in the current environment.
 
 Targets are the app's nodes in the Mac's EPMD: iOS simulators, and Android
 emulators and phones after `mix mob.connect --no-iex` set up the tunnels.
@@ -1253,9 +1251,10 @@ deploy and native build. mob 0.9.6+ applies it at app start, so
 on your Mac at build time (its `System.get_env/1` reads your environment), and a
 key whose value is an anonymous function, pid, port or reference (a compiled
 regex is one) is left out with a warning. A config change reaches a running app
-at its next start. A release build (`mix mob.release`) ships
-`config :insider, environment: :production` in place of any `:insider` config,
-so Insider never observes a release (see
+at its next start. The config also sets Insider's environment: a dev build
+(`MIX_ENV=dev`) gets `environment: :development` unless the app sets one, and a
+release build (`mix mob.release`) ships `config :insider, environment: :production`
+in place of any `:insider` config, so Insider never observes a release (see
 [Observing the running app with Insider](#observing-the-running-app-with-insider)).
 
 ## iOS push notifications (APNs)
