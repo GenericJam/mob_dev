@@ -61,6 +61,13 @@ defmodule Mix.Tasks.Mob.Release do
 
        See guides/publishing_to_google_play.md.
 
+  ## Test-harness NIFs
+
+  After compiling, both platforms check the app's own BEAMs for calls to
+  mob's test-harness NIFs (`:mob_nif.tap_xy/2`, `ui_tree/0`, ...), which work
+  in every development build and are gone from a release, and stop before
+  building if there are any, naming each caller. See `MobDev.HarnessCalls`.
+
   ## What --android does
 
     1. Regenerates the `mob.exs` `url_schemes` deep-link intent filter in
@@ -139,6 +146,7 @@ defmodule Mix.Tasks.Mob.Release do
     end
 
     Mix.Task.run("compile")
+    MobDev.HarnessCalls.check!(:android, [])
 
     case MobDev.ReleaseAndroid.build_aab(slim: Keyword.get(opts, :slim, true)) do
       {:ok, path} ->
@@ -172,6 +180,7 @@ defmodule Mix.Tasks.Mob.Release do
     slim = Keyword.get(opts, :slim, true)
 
     Mix.Task.run("compile")
+    MobDev.HarnessCalls.check!(:ios, MobDev.NativeBuild.__load_config__())
 
     case MobDev.Release.build_ipa(slim: slim) do
       {:ok, path} ->

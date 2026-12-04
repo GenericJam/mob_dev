@@ -1,3 +1,18 @@
+## [Unreleased]
+
+### Added
+
+- **`mix mob.release` refuses app code that calls a test-harness NIF.**
+  `:mob_nif.tap_xy/2`, `ui_tree/0` and the rest of the harness work in every
+  development build and are gone from release builds, so an app that called
+  one passed every `mix mob.deploy` test and failed once shipped (an iOS
+  TestFlight build that quit on launch, MOB-517). After compiling, both
+  `--ios` and `--android` check the app's own BEAMs and stop before building,
+  naming each caller and its file and line. The list comes from the app's
+  mob (its `mob_nif` `-harness_nifs` attribute); with a mob that predates it,
+  the release prints that it couldn't check. `screenshot/3` passes for `--ios`
+  with `ios_release_screenshot: true`.
+
 ## [0.7.39] - 2026-12-04
 
 ### Fixed
