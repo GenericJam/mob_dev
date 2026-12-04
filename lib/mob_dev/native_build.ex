@@ -1704,56 +1704,77 @@ defmodule MobDev.NativeBuild do
           |> Enum.map(&hd(String.split(&1, "\t")))
 
         with {:ok, serials} <- resolve_frozen_adb_targets(available, device_id) do
-          Enum.each(serials, fn serial ->
-            IO.puts("  Installing APK on #{serial}...")
-
-            System.cmd("adb", ["-s", serial, "shell", "am", "force-stop", bundle_id],
-              stderr_to_stdout: true
-            )
-
-            # Try an in-place reinstall first (`install -r`): it preserves app data
-            # (on-device identity, screen stores) when the signing key matches —
-            # the common case once an app pins a committed debug keystore. Only
-            # when the package can't be updated in place (signature mismatch,
-            # version downgrade) do we uninstall + install, which clears app data.
-            {first_out, first_rc} =
-              System.cmd("adb", ["-s", serial, "install", "-r", apk], stderr_to_stdout: true)
-
-            outcome =
-              case install_outcome(first_out, first_rc) do
-                {:clean_reinstall, reason} -> clean_reinstall(serial, bundle_id, apk, reason)
-                other -> other
-              end
-
-            case outcome do
-              :ok ->
-                fix_erts_helper_labels(serial, bundle_id)
-
-              {kind, reason} ->
-                IO.puts(
-                  "  #{IO.ANSI.yellow()}⚠  #{serial}: APK install failed — #{reason}#{IO.ANSI.reset()}"
-                )
-
-                case install_failure_hint(reason) do
-                  nil -> :ok
-                  hint -> IO.puts("     (#{hint})")
-                end
-
-                if kind == :failed_after_uninstall do
-                  IO.puts("     (the app was uninstalled first; deploy again once this is fixed)")
-                else
-                  IO.puts("     (nothing was uninstalled; any installed copy keeps its data)")
-                end
-
-                IO.puts("     (OTP push will be skipped for this device)")
+          serials
+          |> Enum.flat_map(fn serial ->
+            case install_apk(serial, apk, bundle_id) do
+              :ok -> []
+              {:error, reason} -> ["#{serial} (#{reason})"]
             end
           end)
-
-          :ok
+          |> install_failures_result()
         end
 
       {out, _} ->
         {:error, "adb devices failed: #{out}"}
+    end
+  end
+
+  # A device whose install failed must not get the OTP runtime or the BEAMs:
+  # its installed app (if any) is the old native build, and pushing new code
+  # into it would run new Elixir on old native code. So the deploy stops.
+  defp install_failures_result([]), do: :ok
+
+  defp install_failures_result(failed) do
+    {:error,
+     "APK install failed on #{Enum.join(failed, ", ")}. Stopped before pushing the " <>
+       "OTP runtime and BEAMs, so no device runs new code on an old native build " <>
+       "(devices that did install also need a redeploy). Fix the device and deploy " <>
+       "again, or deploy to each other device with --device <id>."}
+  end
+
+  defp install_apk(serial, apk, bundle_id) do
+    IO.puts("  Installing APK on #{serial}...")
+
+    System.cmd("adb", ["-s", serial, "shell", "am", "force-stop", bundle_id],
+      stderr_to_stdout: true
+    )
+
+    # Try an in-place reinstall first (`install -r`): it preserves app data
+    # (on-device identity, screen stores) when the signing key matches — the
+    # common case once an app pins a committed debug keystore. Only when the
+    # package can't be updated in place (signature mismatch, version downgrade)
+    # do we uninstall + install, which clears app data.
+    {first_out, first_rc} =
+      System.cmd("adb", ["-s", serial, "install", "-r", apk], stderr_to_stdout: true)
+
+    outcome =
+      case install_outcome(first_out, first_rc) do
+        {:clean_reinstall, reason} -> clean_reinstall(serial, bundle_id, apk, reason)
+        other -> other
+      end
+
+    case outcome do
+      :ok ->
+        fix_erts_helper_labels(serial, bundle_id)
+        :ok
+
+      {kind, reason} ->
+        IO.puts(
+          "  #{IO.ANSI.yellow()}⚠  #{serial}: APK install failed — #{reason}#{IO.ANSI.reset()}"
+        )
+
+        case install_failure_hint(reason) do
+          nil -> :ok
+          hint -> IO.puts("     (#{hint})")
+        end
+
+        if kind == :failed_after_uninstall do
+          IO.puts("     (the app was uninstalled first; deploy again once this is fixed)")
+        else
+          IO.puts("     (nothing was uninstalled; any installed copy keeps its data)")
+        end
+
+        {:error, reason}
     end
   end
 

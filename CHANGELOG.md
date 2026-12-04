@@ -3,15 +3,29 @@
 ### Fixed
 
 - **A failed Android install no longer wipes the app's data unless it has
-  to.** When `adb install -r` was rejected for any reason, `mix mob.deploy
+  to.** When `adb install -r` failed for any reason, `mix mob.deploy
   --native` uninstalled the app and installed it fresh, clearing its data
-  (pairings, drafts, on-device identity), and said "signature or version
-  mismatch" whatever the cause. It now does the clean reinstall only for
-  `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (another signing key) and
-  `INSTALL_FAILED_VERSION_DOWNGRADE`, naming the code. Any other failure,
-  such as `INSTALL_FAILED_INSUFFICIENT_STORAGE` or an offline device, is
-  reported with its reason (and a hint to free space for the storage case),
-  and the installed app and its data are left alone.
+  (pairings, drafts, on-device identity); for any `INSTALL_FAILED_*` code it
+  called the failure a signature or version mismatch. It now does the clean
+  reinstall only for `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (another signing
+  key) and `INSTALL_FAILED_VERSION_DOWNGRADE`, naming the code, and doesn't
+  reinstall if the uninstall fails. Any other failure, such as
+  `INSTALL_FAILED_INSUFFICIENT_STORAGE` or an offline device, uninstalls
+  nothing and is reported with its reason (plus a hint to free space for the
+  storage case).
+
+- **A failed Android install stops the deploy.** Before, the deploy could go
+  on to push the OTP runtime and BEAMs and restart the app even though a
+  device's APK install had failed. Now the native build fails, naming each
+  device and reason, and nothing is pushed, so no device runs new Elixir on
+  an old native build. Devices whose install succeeded in that run also need
+  a redeploy: fix the failing device and deploy again, or deploy to each
+  other device with `--device <id>`.
+
+### Removed
+
+- `MobDev.NativeBuild.needs_clean_reinstall?/2`, replaced by
+  `install_outcome/2`.
 
 ## [0.7.38] - 2026-12-04
 
