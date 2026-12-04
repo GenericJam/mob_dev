@@ -196,7 +196,7 @@ defmodule MobDev.IosLayoutPlistTest do
 
       assert [{:warn, "iOS orientations", detail, fix}] = IosLayoutPlist.audit(xml, [])
       assert detail =~ "only landscape"
-      assert fix =~ "ios_orientations: :landscape"
+      assert fix =~ "orientations: :landscape"
     end
 
     test "a ~iphone key overrides the base key on iPhone" do
@@ -248,8 +248,8 @@ defmodule MobDev.IosLayoutPlistTest do
 
       assert [{:warn, "iOS orientations", detail, fix}] = IosLayoutPlist.audit(xml, [])
       assert detail =~ "only portrait"
-      assert fix =~ "ios_orientations: :all"
-      assert fix =~ "ios_orientations: :portrait"
+      assert fix =~ "mob.exs (config :mob_dev):  orientations: :all"
+      assert fix =~ "set orientations: :portrait"
 
       assert [{:ok, _, _, _}] = IosLayoutPlist.audit(xml, ios_orientations: :portrait)
     end

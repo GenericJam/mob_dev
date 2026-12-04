@@ -4,9 +4,10 @@ defmodule MobDev.ReleaseAndroid do
 
   Called by `mix mob.release --android`. The pipeline:
 
-    1. Regenerate the `mob.exs` `url_schemes` intent filter in
-       `AndroidManifest.xml` (`MobDev.UrlSchemes`), so the release doesn't
-       depend on a dev build having stamped the current setting.
+    1. Regenerate the `mob.exs` `url_schemes` intent filter and
+       `orientations` in `AndroidManifest.xml` (`MobDev.UrlSchemes`,
+       `MobDev.AppOrientation`), so the release doesn't depend on a dev build
+       having stamped the current settings.
     2. Regenerate the plugin-derived files (runtime manifest, driver tables,
        migrations, images) and run the same native build as
        `mix mob.deploy --native` (`MobDev.NativeBuild.build_android_native/2`)
@@ -58,6 +59,7 @@ defmodule MobDev.ReleaseAndroid do
          cfg = MobDev.NativeBuild.__load_config__(),
          :ok <- MobDev.MobDirCheck.check!(cfg[:mob_dir]),
          :ok <- MobDev.NativeBuild.apply_android_url_schemes!(cfg),
+         :ok <- MobDev.NativeBuild.apply_android_orientation!(cfg),
          :ok <- MobDev.NativeBuild.prepare_plugin_build_state!(target: :android_release),
          {:ok, abis} <- MobDev.NativeBuild.release_android_abis(),
          log("Building native library for #{Enum.join(abis, ", ")}..."),

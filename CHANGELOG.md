@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Added
+
+- **`orientations` in `mob.exs`, for both platforms.** `orientations:
+  :portrait | :landscape | :all` sets the iPhone
+  `UISupportedInterfaceOrientations` (as `ios_orientations` did) and
+  `android:screenOrientation` on the activity the Android launcher opens:
+  `userPortrait`, `userLandscape`, or no attribute for `:all`. The dev build
+  and `mix mob.release --android` stamp it into
+  `android/app/src/main/AndroidManifest.xml` every time, so an app no longer
+  edits its manifest by hand to lock Android. Unset leaves both platforms'
+  files alone. `ios_orientations` still works for iOS alone; set with
+  `orientations` it must agree, and the build refuses a mismatch.
+  (`MobDev.AppOrientation`)
+
 ## [0.7.36] - 2026-12-02
 
 ### Added

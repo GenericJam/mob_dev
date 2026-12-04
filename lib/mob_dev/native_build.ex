@@ -313,6 +313,7 @@ defmodule MobDev.NativeBuild do
     apk = "android/app/build/outputs/apk/debug/app-debug.apk"
 
     with :ok <- apply_android_url_schemes!(cfg),
+         :ok <- apply_android_orientation!(cfg),
          {:ok, otp} <- build_android_native(cfg),
          :ok <- gradle_assemble(),
          :ok <- adb_install_all(apk, bundle_id, device_id),
@@ -5214,6 +5215,14 @@ defmodule MobDev.NativeBuild do
   @spec apply_android_url_schemes!(keyword()) :: :ok
   def apply_android_url_schemes!(cfg),
     do: MobDev.UrlSchemes.apply_android_manifest!(@android_manifest_path, cfg)
+
+  @doc false
+  # mob.exs orientations onto the launcher activity of the project's
+  # AndroidManifest.xml, for the dev build and `mix mob.release --android`.
+  # See `MobDev.AppOrientation.apply_android_manifest!/2`.
+  @spec apply_android_orientation!(keyword()) :: :ok
+  def apply_android_orientation!(cfg),
+    do: MobDev.AppOrientation.apply_android_manifest!(@android_manifest_path, cfg)
 
   # Inserts `implementation "<dep>"` lines for each gradle dependency declared
   # by activated plugins into the app-level `build.gradle`'s `dependencies { }`
