@@ -81,7 +81,7 @@ defmodule MobDev.Exqlite do
   def android_template_upgrade do
     "exqlite isn't a dependency of this app in this Mix env (an `only: :test` " <>
       "dep or a leftover deps/exqlite doesn't count), but " <>
-      "android/app/src/main/jni/build.zig predates mob_new's MOB-609 template and " <>
+      "android/app/src/main/jni/build.zig predates mob_new 0.6.27's template and " <>
       "requires -Dexqlite_src. Update build.zig and CMakeLists.txt from a freshly " <>
       "generated app (mix mob.new) or mob_new's templates: in build.zig declare " <>
       ~s|`const exqlite_src = b.option([]const u8, "exqlite_src", "...") orelse "";` | <>

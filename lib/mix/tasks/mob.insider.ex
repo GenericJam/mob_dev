@@ -70,10 +70,12 @@ defmodule Mix.Tasks.Mob.Insider do
 
   In a dev node Insider discloses values richly (the `rich` profile), on the
   assumption that a dev app holds no real personal data. When it does, add the
-  dependency `{:insider, "~> 0.1", only: :dev}` and, in `config/config.exs`,
+  dependency `{:insider, "~> 0.1.5", only: :dev}` and, in `config/config.exs`,
   `if config_env() == :dev, do: config(:insider, :live_disclosure, :strict)`.
   Both stay dev-only: Mix warns about configuration for an application that
-  isn't a dependency in the current environment.
+  isn't a dependency in the current environment. `mix mob.release` builds run
+  in the dev Mix env too, so the dependency ships in them; their forced
+  `:production` environment keeps Insider refusing there.
   """
 
   alias MobDev.{DistCookie, Insider, Tunnel}

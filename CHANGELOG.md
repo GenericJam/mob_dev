@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.7.37] - 2026-12-04
+
 ### Added
 
 - **`orientations` in `mob.exs`, for both platforms.** `orientations:
@@ -36,9 +38,11 @@
   release) carries `config :insider, environment: :development` unless the
   app sets an environment itself (its other `:insider` keys are kept), and a
   release build carries `environment: :production`, which Insider refuses. An
-  app that wants strict disclosure adds `{:insider, "~> 0.1", only: :dev}`
+  app that wants strict disclosure adds `{:insider, "~> 0.1.5", only: :dev}`
   and `if config_env() == :dev, do: config(:insider, :live_disclosure,
-  :strict)`, both dev-only so Mix doesn't warn. Needs the CLI:
+  :strict)`, both dev-only so Mix doesn't warn (release builds still carry
+  the dependency, since `mix mob.release` runs in the dev Mix env, and stay
+  refused through `:production`). Needs the CLI:
   `mix escript.install hex insider_lab`, with Mix's escripts directory on
   PATH (the task also finds it there when it isn't).
 
@@ -55,14 +59,18 @@
 
   **Upgrading an existing app without exqlite** (including one with exqlite
   only `only: :test`): its Android `build.zig` requires `-Dexqlite_src`, so
-  update it and `CMakeLists.txt` from mob_new's templates (mob_new with
-  MOB-609). In `build.zig`, declare
+  update it and `CMakeLists.txt` from mob_new 0.6.27's templates. In
+  `build.zig`, declare
   `const exqlite_src = b.option([]const u8, "exqlite_src", "...") orelse "";`
   and add `if (exqlite_src.len == 0) return;` before the exqlite / SQLite NIF
   block. In `CMakeLists.txt`, build `sqlite3_nif` only
   `if(NOT EXISTS "${ZIG_LIB_SO}" AND EXISTS "${MOB_DEPS_DIR}/exqlite/c_src/sqlite3_nif.c")`.
   Until then the Android build stops with those steps, and `mix mob.doctor`
   warns. Apps that depend on exqlite need no change.
+
+- **yaml_elixir 2.13.0** (EEF-CVE-2026-140436) in mob_dev's own lock. Apps
+  that depend on mob_dev (through its `mix_audit` dependency) keep 2.12.2 in
+  their own `mix.lock` until they run `mix deps.update yaml_elixir`.
 
 ### Changed
 

@@ -1002,10 +1002,12 @@ it bakes into the build: development for a dev build, production for a
 itself wins in a dev build, never in a release.
 
 A dev node discloses values richly on the assumption that it holds no real
-personal data. If it does, add the dependency `{:insider, "~> 0.1", only: :dev}`
+personal data. If it does, add the dependency `{:insider, "~> 0.1.5", only: :dev}`
 and `if config_env() == :dev, do: config(:insider, :live_disclosure, :strict)`.
-Keep both dev-only: Mix warns about configuration for an application that
-isn't a dependency in the current environment.
+Keep both dev-only (Mix warns about configuration for an application that
+isn't a dependency in the current environment). `mix mob.release` builds run in
+the dev Mix env too, so the dependency ships in them; the release's forced
+`:production` environment keeps Insider refusing there.
 
 Targets are the app's nodes in the Mac's EPMD: iOS simulators, and Android
 emulators and phones after `mix mob.connect --no-iex` set up the tunnels.
