@@ -1630,19 +1630,68 @@ defmodule MobDev.NativeBuild do
     :ok
   end
 
-  @doc """
-  Decide whether an `adb install -r` result forces a clean (uninstall + install)
-  reinstall.
+  # The only `adb install -r` rejections a clean reinstall is for: the installed
+  # package was signed with another key, or has a higher versionCode, and can't
+  # be updated in place. For anything else (no space, device offline, a bad APK)
+  # an uninstall would wipe the app's data, so it is reported and left alone.
+  @clean_reinstall_reasons [
+    "INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+    "INSTALL_FAILED_VERSION_DOWNGRADE"
+  ]
 
-  True when the in-place update was rejected — a non-zero exit or an
-  `INSTALL_FAILED_*` line (signature mismatch, version downgrade, etc.). A clean
-  reinstall wipes app data (on-device identity, screen stores), so the caller
-  only falls back to it when the in-place update genuinely cannot apply.
+  @doc """
+  Classifies an `adb install -r` result.
+
+    * `:ok`: the in-place update applied; app data is kept.
+    * `{:clean_reinstall, reason}`: the package can't be updated in place
+      (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`, a different signing key, or
+      `INSTALL_FAILED_VERSION_DOWNGRADE`); only an uninstall + install fixes it,
+      and that wipes app data (on-device identity, screen stores).
+    * `{:failed, reason}`: anything else, e.g. `INSTALL_FAILED_INSUFFICIENT_STORAGE`
+      or `adb: device offline`. An uninstall wouldn't help, so the caller reports
+      the reason and leaves the installed app and its data alone.
+
+  `reason` is the `INSTALL_FAILED_*` code when adb printed one, else adb's
+  output (trimmed, last non-empty line).
   """
-  @spec needs_clean_reinstall?(String.t(), integer()) :: boolean()
-  def needs_clean_reinstall?(install_output, exit_code) do
-    exit_code != 0 or String.contains?(install_output, "INSTALL_FAILED")
+  @spec install_outcome(String.t(), integer()) ::
+          :ok | {:clean_reinstall, String.t()} | {:failed, String.t()}
+  def install_outcome(install_output, exit_code) do
+    code = install_failure_code(install_output)
+
+    cond do
+      exit_code == 0 and code == nil -> :ok
+      code in @clean_reinstall_reasons -> {:clean_reinstall, code}
+      code != nil -> {:failed, code}
+      true -> {:failed, last_line(install_output, "adb exit #{exit_code}")}
+    end
   end
+
+  defp install_failure_code(output) do
+    case Regex.run(~r/INSTALL_FAILED_[A-Z0-9_]+/, output) do
+      [code] -> code
+      nil -> nil
+    end
+  end
+
+  defp last_line(output, default) do
+    output
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> List.last(default)
+  end
+
+  @doc """
+  The hint printed after an install failure the user can fix on the device, or
+  `nil`.
+  """
+  @spec install_failure_hint(String.t()) :: String.t() | nil
+  def install_failure_hint("INSTALL_FAILED_INSUFFICIENT_STORAGE"),
+    do:
+      "the device is out of storage; free space (check with `adb shell df /data`) and deploy again"
+
+  def install_failure_hint(_reason), do: nil
 
   defp adb_install_all(apk, bundle_id, device_id) do
     case System.cmd("adb", ["devices"], stderr_to_stdout: true) do
@@ -1670,44 +1719,33 @@ defmodule MobDev.NativeBuild do
             {first_out, first_rc} =
               System.cmd("adb", ["-s", serial, "install", "-r", apk], stderr_to_stdout: true)
 
-            {install_out, install_rc} =
-              if needs_clean_reinstall?(first_out, first_rc) do
-                # Distinguish a genuine package-state rejection (signature or
-                # version mismatch) from a transient adb error (e.g. device
-                # offline): a clean reinstall reliably clears app data only in the
-                # former case, so word the notice accordingly rather than always
-                # promising "app data will be cleared".
-                if String.contains?(first_out, "INSTALL_FAILED") do
-                  IO.puts(
-                    "  #{IO.ANSI.yellow()}In-place update rejected (signature or version " <>
-                      "mismatch), reinstalling clean (app data will be cleared)#{IO.ANSI.reset()}"
-                  )
-                else
-                  IO.puts(
-                    "  #{IO.ANSI.yellow()}In-place update failed (adb exit #{first_rc}), " <>
-                      "retrying with a clean install#{IO.ANSI.reset()}"
-                  )
-                end
-
-                System.cmd("adb", ["-s", serial, "uninstall", bundle_id], stderr_to_stdout: true)
-                System.cmd("adb", ["-s", serial, "install", apk], stderr_to_stdout: true)
-              else
-                {first_out, first_rc}
+            outcome =
+              case install_outcome(first_out, first_rc) do
+                {:clean_reinstall, reason} -> clean_reinstall(serial, bundle_id, apk, reason)
+                other -> other
               end
 
-            if install_rc != 0 or String.contains?(install_out, "INSTALL_FAILED") do
-              reason =
-                install_out
-                |> String.split("\n")
-                |> Enum.find(&String.contains?(&1, "INSTALL_FAILED")) || String.trim(install_out)
+            case outcome do
+              :ok ->
+                fix_erts_helper_labels(serial, bundle_id)
 
-              IO.puts(
-                "  #{IO.ANSI.yellow()}⚠  #{serial}: APK install failed — #{reason}#{IO.ANSI.reset()}"
-              )
+              {kind, reason} ->
+                IO.puts(
+                  "  #{IO.ANSI.yellow()}⚠  #{serial}: APK install failed — #{reason}#{IO.ANSI.reset()}"
+                )
 
-              IO.puts("     (OTP push will be skipped for this device)")
-            else
-              fix_erts_helper_labels(serial, bundle_id)
+                case install_failure_hint(reason) do
+                  nil -> :ok
+                  hint -> IO.puts("     (#{hint})")
+                end
+
+                if kind == :failed_after_uninstall do
+                  IO.puts("     (the app was uninstalled first; deploy again once this is fixed)")
+                else
+                  IO.puts("     (nothing was uninstalled; any installed copy keeps its data)")
+                end
+
+                IO.puts("     (OTP push will be skipped for this device)")
             end
           end)
 
@@ -1716,6 +1754,29 @@ defmodule MobDev.NativeBuild do
 
       {out, _} ->
         {:error, "adb devices failed: #{out}"}
+    end
+  end
+
+  # Uninstall + install after a signature or version mismatch. A failed
+  # uninstall stops here: the app is still installed with its data.
+  defp clean_reinstall(serial, bundle_id, apk, reason) do
+    IO.puts(
+      "  #{IO.ANSI.yellow()}In-place update rejected (#{reason}), reinstalling " <>
+        "clean (app data will be cleared)#{IO.ANSI.reset()}"
+    )
+
+    {uninstall_out, _rc} =
+      System.cmd("adb", ["-s", serial, "uninstall", bundle_id], stderr_to_stdout: true)
+
+    if String.contains?(uninstall_out, "Success") do
+      {out, rc} = System.cmd("adb", ["-s", serial, "install", apk], stderr_to_stdout: true)
+
+      case install_outcome(out, rc) do
+        :ok -> :ok
+        {_kind, retry_reason} -> {:failed_after_uninstall, retry_reason}
+      end
+    else
+      {:failed, "#{reason}, and adb uninstall failed: #{last_line(uninstall_out, "no output")}"}
     end
   end
 
