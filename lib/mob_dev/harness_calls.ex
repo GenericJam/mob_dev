@@ -110,11 +110,30 @@ defmodule MobDev.HarnessCalls do
             MapSet.member?(nifs, nif),
             uniq: true do
           {file, line} = location || {nil, nil}
-          %{module: module, function: {name, arity}, file: file, line: line, nif: nif}
+
+          %{
+            module: module,
+            function: source_function(name, arity),
+            file: file,
+            line: line,
+            nif: nif
+          }
         end
 
       {:error, :beam_lib, reason} ->
         Mix.raise("mix mob.release: can't read #{beam_path}: #{inspect(reason)}")
+    end
+  end
+
+  # An anonymous function compiles to a function named `-outer/2-fun-0-`: name
+  # the function it is written in.
+  defp source_function(name, arity) do
+    case Regex.run(~r{\A-(.+)/(\d+)-fun-\d+-\z}, Atom.to_string(name)) do
+      [_, outer, outer_arity] ->
+        source_function(String.to_existing_atom(outer), String.to_integer(outer_arity))
+
+      nil ->
+        {name, arity}
     end
   end
 

@@ -90,6 +90,20 @@ defmodule MobDev.HarnessCallsTest do
              ] = HarnessCalls.find_calls(beams, @harness)
     end
 
+    test "a call in an anonymous function names the function it is written in", %{
+      tmp_dir: dir
+    } do
+      beams =
+        app_beams(dir, "lib/demo/anon.ex", """
+        defmodule MobDev.HarnessCallsTest.Anon do
+          def taps(points), do: Enum.map(points, fn {x, y} -> :mob_nif.tap_xy(x, y) end)
+        end
+        """)
+
+      assert [%{function: {:taps, 1}, line: 2, nif: {:tap_xy, 2}}] =
+               HarnessCalls.find_calls(beams, @harness)
+    end
+
     test "public NIFs and other modules' functions don't count", %{tmp_dir: dir} do
       beams =
         app_beams(dir, "lib/demo/clean.ex", """
