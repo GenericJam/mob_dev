@@ -753,18 +753,26 @@ defmodule MobDev.NativeBuild do
   end
 
   @doc false
-  # The Android build.zig's `-Dexqlite_src`, given `MobDev.Exqlite.c_src/0`.
-  # Without exqlite the build.zig builds no SQLite NIF; a libsqlite3_nif.so an
-  # earlier build installed in jniLibs/<abi>/ is deleted too, since Gradle
-  # packages whatever is there.
+  # The Android build.zig's `-Dexqlite_src`, given `MobDev.Exqlite.c_src/0` and
+  # the build.zig's source. Without exqlite the build.zig builds no SQLite NIF;
+  # a libsqlite3_nif.so an earlier build installed in jniLibs/<abi>/ is deleted
+  # too, since Gradle packages whatever is there. A build.zig scaffolded before
+  # MOB-609 still requires the flag, so without exqlite it's an error that says
+  # how to update it, instead of zig's bare "-Dexqlite_src=... is required".
   # Public for tests.
-  @spec android_exqlite_args(Path.t() | nil, Path.t()) :: [String.t()]
-  def android_exqlite_args(nil, jni_libs_abi) do
-    File.rm(Path.join(jni_libs_abi, "libsqlite3_nif.so"))
-    []
+  @spec android_exqlite_args(Path.t() | nil, Path.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, String.t()}
+  def android_exqlite_args(nil, jni_libs_abi, build_zig_src) do
+    if MobDev.Exqlite.android_build_zig_requires_src?(build_zig_src) do
+      {:error, MobDev.Exqlite.android_template_upgrade()}
+    else
+      File.rm(Path.join(jni_libs_abi, "libsqlite3_nif.so"))
+      {:ok, []}
+    end
   end
 
-  def android_exqlite_args(c_src, _jni_libs_abi), do: ["-Dexqlite_src=#{c_src}"]
+  def android_exqlite_args(c_src, _jni_libs_abi, _build_zig_src),
+    do: {:ok, ["-Dexqlite_src=#{c_src}"]}
 
   defp run_zig_android_objects(
          build_zig,
@@ -802,24 +810,23 @@ defmodule MobDev.NativeBuild do
     plugin_jni_sources =
       MobDev.Plugin.Merge.jni_sources(MobDev.Plugin.activated()) |> Enum.join(",")
 
-    base_args =
-      [
-        "build",
-        "native-lib",
-        "--build-file",
-        build_zig,
-        "--prefix",
-        "android/app/build/zig-out",
-        "-Dabi=#{abi}",
-        "-Dotp_dir=#{otp_dir}",
-        "-Derts_vsn=#{erts_vsn}",
-        "-Dmob_dir=#{mob_dir}",
-        "-Ddriver_tab=#{driver_tab}",
-        "-Dproject_jni_dir=#{project_jni_dir}",
-        "-Dndk_sysroot=#{sysroot}",
-        "-Dapp_name=#{app_name}",
-        "-Dproject_root=#{project_root}"
-      ] ++ android_exqlite_args(MobDev.Exqlite.c_src(), jni_libs_abi)
+    base_args = [
+      "build",
+      "native-lib",
+      "--build-file",
+      build_zig,
+      "--prefix",
+      "android/app/build/zig-out",
+      "-Dabi=#{abi}",
+      "-Dotp_dir=#{otp_dir}",
+      "-Derts_vsn=#{erts_vsn}",
+      "-Dmob_dir=#{mob_dir}",
+      "-Ddriver_tab=#{driver_tab}",
+      "-Dproject_jni_dir=#{project_jni_dir}",
+      "-Dndk_sysroot=#{sysroot}",
+      "-Dapp_name=#{app_name}",
+      "-Dproject_root=#{project_root}"
+    ]
 
     # Only emit -Dplugin_* when non-empty. A plugin-aware build.zig defaults
     # these to "" (so omitting them is equivalent there), but an app scaffolded
@@ -853,9 +860,12 @@ defmodule MobDev.NativeBuild do
       end
 
     with :ok <- check_ndk_sysroot(sysroot),
+         {:ok, exqlite_args} <-
+           android_exqlite_args(MobDev.Exqlite.c_src(), jni_libs_abi, File.read!(build_zig)),
          {:ok, plugin_archives} <- plugin_archive_result do
       args =
         base_args ++
+          exqlite_args ++
           plugin_args ++
           nif_args_no_root ++
           nxeigen_zig_args_android(nxeigen_archive) ++

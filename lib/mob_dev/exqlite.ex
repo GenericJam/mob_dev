@@ -63,6 +63,35 @@ defmodule MobDev.Exqlite do
   def c_src(%{exqlite: dir}), do: Path.join(dir, "c_src")
   def c_src(_deps_paths), do: nil
 
+  @doc """
+  Whether an app's Android `build.zig` source still requires `-Dexqlite_src`.
+  Apps scaffolded before mob_new made the option optional (MOB-609) declare
+  it with `required(b, "exqlite_src", …)`, so they can't build without
+  exqlite until the file is updated.
+  """
+  @spec android_build_zig_requires_src?(String.t()) :: boolean()
+  def android_build_zig_requires_src?(build_zig_src),
+    do: Regex.match?(~r/required\(\s*b\s*,\s*"exqlite_src"/, build_zig_src)
+
+  @doc """
+  What an app without exqlite has to change in its Android build files, for
+  the native build's error and `mix mob.doctor`.
+  """
+  @spec android_template_upgrade() :: String.t()
+  def android_template_upgrade do
+    "exqlite isn't a dependency of this app in this Mix env (an `only: :test` " <>
+      "dep or a leftover deps/exqlite doesn't count), but " <>
+      "android/app/src/main/jni/build.zig predates mob_new's MOB-609 template and " <>
+      "requires -Dexqlite_src. Update build.zig and CMakeLists.txt from a freshly " <>
+      "generated app (mix mob.new) or mob_new's templates: in build.zig declare " <>
+      ~s|`const exqlite_src = b.option([]const u8, "exqlite_src", "...") orelse "";` | <>
+      "and add `if (exqlite_src.len == 0) return;` before the exqlite / SQLite NIF " <>
+      "block; in CMakeLists.txt build sqlite3_nif only " <>
+      ~s|`if(NOT EXISTS "${ZIG_LIB_SO}" AND EXISTS "${MOB_DEPS_DIR}/exqlite/c_src/sqlite3_nif.c")`. | <>
+      "If the app does use SQLite on the device, make exqlite (or ecto_sqlite3) a " <>
+      "runtime dependency instead."
+  end
+
   @doc "The defines, as `NAME=VALUE` strings."
   @spec defines() :: [String.t()]
   def defines, do: @defines
