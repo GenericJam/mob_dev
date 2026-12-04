@@ -14,7 +14,36 @@
   `orientations` it must agree, and the build refuses a mismatch.
   (`MobDev.AppOrientation`)
 
+- **`mix mob.insider`: observe the running dev app with
+  [Insider](https://hexdocs.pm/insider).** Without arguments it prints, for
+  each running node of the project, the `N=(--node ... --cookie-file ...)`
+  target for `insider-lab live` and the core commands (`capabilities --load`,
+  `welcome`, `start`, `mark`, `digest --since-mark`, `events`, `stop`).
+  `mix mob.insider OPERATION [ARGS...]` runs `insider-lab live OPERATION` on
+  the node (`--node` / `--device` choose among several) and exits with its
+  status; `help` and `report` run without a target, as does `reports` unless
+  `--node`/`--device` names one, and a flag before the operation is a usage
+  error. A node deployed with a custom `--node-suffix` is reached with
+  `--node`; when no node is found, the names that start with the app's are
+  listed. The cookie file is the project's
+  private distribution cookie. Works on iOS simulators, and on Android
+  emulators and phones after `mix mob.connect --no-iex`; physical iPhones are
+  not supported (insider-lab observes only nodes on this Mac). Dev builds
+  deployed with `mix mob.deploy` only: the app needs
+  `if config_env() == :dev, do: config(:insider, :environment, :development)`.
+  Needs the CLI: `mix escript.install hex insider_lab`, with Mix's escripts
+  directory on PATH (the task also finds it there when it isn't).
+
 ### Changed
+
+- **Release builds force Insider's environment to production.**
+  `mix mob.release` runs in the dev Mix env (mob_dev is a dev-only
+  dependency), so its baked app config took `config_env() == :dev` branches,
+  including `config :insider, :environment, :development`. The iOS and
+  Android release builds now bake `config :insider, environment: :production`
+  in place of any `:insider` config the app sets, so Insider refuses to
+  observe a release even when it opts into distribution. Dev deploys keep the
+  app's config.
 
 - **A new plugin's release workflow no longer tags or creates a GitHub
   Release without its secrets.** `mix mob.new_plugin`'s

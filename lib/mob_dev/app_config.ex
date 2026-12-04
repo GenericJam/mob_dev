@@ -23,6 +23,13 @@ defmodule MobDev.AppConfig do
       **It is evaluated on the host, at build time**, not on the device at
       boot: `System.get_env/1` there reads the developer's environment.
     * minus `:mob_dev`, which is host tooling configuration.
+    * for a release (`release: true`), `:insider` replaced by
+      `[environment: :production]`. A generated app declares mob_dev
+      `only: :dev`, so `mix mob.release` runs in the dev Mix env and its
+      `config_env() == :dev` branches apply, including the
+      `config :insider, :environment, :development` that lets Insider observe
+      a dev build. Forcing production makes Insider refuse every release
+      build, whatever the app's config says.
 
   The config is embedded with `:erlang.term_to_binary/2` and decoded by
   `config/0`, so values `Macro.escape/1` can't turn into literals (tuples of
@@ -50,6 +57,9 @@ defmodule MobDev.AppConfig do
   # Host-only applications whose config must never reach the device.
   @host_only_apps [:mob_dev]
 
+  # Insider's config in a release: production, which Insider never observes.
+  @release_insider [environment: :production]
+
   @typedoc "`{app, key}` of a value dropped as non-portable, with the reason."
   @type skipped :: {atom(), atom(), String.t()}
 
@@ -61,7 +71,9 @@ defmodule MobDev.AppConfig do
   Evaluates the project config for the device.
 
   Options: `:config_path` (default: the project's `:config_path`), `:env`
-  (default `Mix.env()`), `:target` (default `Mix.target()`).
+  (default `Mix.env()`), `:target` (default `Mix.target()`), `:release`
+  (default `false`; `true` forces Insider's environment to production, see
+  the module doc).
 
   Returns `{config, skipped}`; `skipped` lists the keys dropped because their
   value is non-portable.
@@ -77,8 +89,12 @@ defmodule MobDev.AppConfig do
     |> read_file(env, target)
     |> Config.Reader.merge(read_file(runtime_path, env, target))
     |> Keyword.drop(@host_only_apps)
+    |> release_overrides(Keyword.get(opts, :release, false))
     |> portable()
   end
+
+  defp release_overrides(config, false), do: config
+  defp release_overrides(config, true), do: Keyword.put(config, :insider, @release_insider)
 
   @doc """
   Compiles `config` into the `mob_app_config` module's BEAM bytes.
@@ -117,8 +133,8 @@ defmodule MobDev.AppConfig do
 
   @doc """
   Generates `mob_app_config.beam` into `ebin` (default: the project's compile
-  path) and returns its path. Warns about each dropped key, once per run
-  (`mix mob.watch` regenerates on every save).
+  path) and returns its path. Options are those of `read/1`. Warns about each
+  dropped key, once per run (`mix mob.watch` regenerates on every save).
 
   The file is left untouched when its content would not change.
   """

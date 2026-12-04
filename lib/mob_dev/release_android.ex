@@ -138,6 +138,12 @@ defmodule MobDev.ReleaseAndroid do
   # Flatten all runtime BEAMs (app + deps) into {staging}/{app_name}/.
   # This mirrors how the deployer stages BEAMs for adb push:
   # all dirs are copied into one flat directory on the -pa code path.
+  #
+  # Then the app config (MobDev.AppConfig) is baked for a release (Insider
+  # forced to production, so it refuses the build) straight into the staging
+  # copy, over the dev one the app's ebin carried: written into `_build`, a
+  # concurrent `mix mob.watch` could swap the dev config back in before the
+  # copy.
   defp add_app_beams!(staging, app_name, runtime_opts) do
     beam_dirs = collect_beam_dirs(runtime_opts)
     dest = Path.join(staging, app_name)
@@ -146,6 +152,8 @@ defmodule MobDev.ReleaseAndroid do
     Enum.each(beam_dirs, fn dir ->
       System.cmd("cp", ["-r", "#{Path.expand(dir)}/.", dest], stderr_to_stdout: true)
     end)
+
+    MobDev.AppConfig.write!(dest, release: true)
   end
 
   defp add_app_priv!(staging, app_name) do
