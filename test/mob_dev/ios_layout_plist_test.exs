@@ -249,9 +249,13 @@ defmodule MobDev.IosLayoutPlistTest do
       assert [{:warn, "iOS orientations", detail, fix}] = IosLayoutPlist.audit(xml, [])
       assert detail =~ "only portrait"
       assert fix =~ "mob.exs (config :mob_dev):  orientations: :all"
-      assert fix =~ "set orientations: :portrait"
+      # Both keys are offered: `orientations` also locks Android, which a user
+      # silencing an iOS-only warning may not want.
+      assert fix =~ ~r/set orientations: :portrait \(iOS and\s+Android\)/
+      assert fix =~ "ios_orientations: :portrait (iOS only)"
 
       assert [{:ok, _, _, _}] = IosLayoutPlist.audit(xml, ios_orientations: :portrait)
+      assert [{:ok, _, _, _}] = IosLayoutPlist.audit(xml, orientations: :portrait)
     end
 
     test "restricted iPad orientations warn; the iPhone key stands in when ~ipad is absent" do
