@@ -619,7 +619,8 @@ defmodule MobDev.Deployer do
   # mob_beam.c creates the sqlite3_nif.so symlink in priv/ at runtime (it knows
   # the APK-hash-dependent nativeLibraryDir; we don't at deploy time).
   defp setup_exqlite_android(serial) do
-    with vsn when is_binary(vsn) <- exqlite_version(),
+    with c_src when is_binary(c_src) <- MobDev.Exqlite.c_src(),
+         vsn when is_binary(vsn) <- exqlite_version(),
          exqlite_ebin when exqlite_ebin != nil <-
            Path.wildcard("_build/dev/lib/exqlite/ebin") |> List.first() do
       app_data = android_app_data()
@@ -636,7 +637,7 @@ defmodule MobDev.Deployer do
         push_exqlite_runas(serial, exqlite_ebin, exqlite_lib)
       end
     else
-      # exqlite not present or version unknown — skip silently
+      # exqlite not a dependency (MOB-609), not compiled, or version unknown
       _ -> :ok
     end
   end

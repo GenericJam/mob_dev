@@ -1293,6 +1293,44 @@ defmodule MobDev.NativeBuildTest do
   # (`pythonx_in_project?/1` + `python_apple_support_env/2`) is still public
   # and tested in the surrounding describe block.
 
+  # MOB-609: build.zig compiles the SQLite NIF only when it gets -Dexqlite_src,
+  # and a libsqlite3_nif.so left in jniLibs/ by an earlier build with exqlite
+  # would still be packaged. A build.zig from before MOB-609 requires the flag.
+  @optional_src ~s|const exqlite_src = b.option([]const u8, "exqlite_src", "...") orelse "";|
+  @required_src ~s|const exqlite_src = required(b, "exqlite_src", "Absolute path to deps/exqlite/c_src");|
+
+  describe "android_exqlite_args/3" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "mob_609_jnilibs_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "libsqlite3_nif.so"), "stale")
+      on_exit(fn -> File.rm_rf!(dir) end)
+      {:ok, dir: dir}
+    end
+
+    test "without exqlite: no flag, and the old libsqlite3_nif.so is gone", %{dir: dir} do
+      assert NativeBuild.android_exqlite_args(nil, dir, @optional_src) == {:ok, []}
+      refute File.exists?(Path.join(dir, "libsqlite3_nif.so"))
+    end
+
+    test "without exqlite, a build.zig that requires the flag: an error saying how to update it",
+         %{dir: dir} do
+      assert {:error, message} = NativeBuild.android_exqlite_args(nil, dir, @required_src)
+      assert message =~ "Update build.zig and CMakeLists.txt"
+      assert message =~ "if (exqlite_src.len == 0) return;"
+    end
+
+    test "with exqlite: -Dexqlite_src, whatever the build.zig, and jniLibs left to it",
+         %{dir: dir} do
+      for src <- [@optional_src, @required_src] do
+        assert NativeBuild.android_exqlite_args("/app/deps/exqlite/c_src", dir, src) ==
+                 {:ok, ["-Dexqlite_src=/app/deps/exqlite/c_src"]}
+      end
+
+      assert File.exists?(Path.join(dir, "libsqlite3_nif.so"))
+    end
+  end
+
   describe "install_exqlite_decision/2" do
     setup do
       tmp =

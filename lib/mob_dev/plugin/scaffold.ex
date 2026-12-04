@@ -393,7 +393,12 @@ defmodule MobDev.Plugin.Scaffold do
               echo "package=$pkg" >> "$GITHUB_OUTPUT"
               echo "Detected $pkg $version"
 
+          # The tag and the GitHub Release only happen when the release can
+          # also be signed and published: without the secrets, a push that
+          # touches mix.exs would tag whatever commit it is, and a later
+          # publish would come from another one.
           - name: Create + push tag (if missing)
+            if: env.HEX_API_KEY != '' && env.MOB_PLUGIN_SIGN_KEY != ''
             run: |
               tag="${{ steps.version.outputs.version }}"
               if git rev-parse "refs/tags/$tag" >/dev/null 2>&1; then
@@ -404,6 +409,7 @@ defmodule MobDev.Plugin.Scaffold do
               fi
 
           - name: Check if GitHub Release exists
+            if: env.HEX_API_KEY != '' && env.MOB_PLUGIN_SIGN_KEY != ''
             id: release_check
             env:
               GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -509,10 +515,11 @@ defmodule MobDev.Plugin.Scaffold do
             if: env.HEX_API_KEY != '' && steps.hex_check.outputs.exists == 'false'
             run: mix hex.publish --yes
 
-          - name: Skip Hex publish notice (no API key)
-            if: env.HEX_API_KEY == ''
+          - name: Skip notice (no release secrets)
+            if: env.HEX_API_KEY == '' || env.MOB_PLUGIN_SIGN_KEY == ''
             run: |
-              echo "::notice::HEX_API_KEY is not set; skipping the Hex publish. Add it at"
+              echo "::notice::HEX_API_KEY or MOB_PLUGIN_SIGN_KEY is not set; no tag, no GitHub Release,"
+              echo "::notice::no Hex publish. Add both at"
               echo "::notice::https://github.com/${{ github.repository }}/settings/secrets/actions"
               echo "::notice::and re-run this workflow (Actions tab → Run workflow)."
     """

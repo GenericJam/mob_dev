@@ -15,9 +15,9 @@ multi-month sequenced plan; phase ownership lives there.
 ## What this repo is
 
 Mix tasks (`mob.deploy`, `mob.connect`, `mob.devices`, `mob.emulators`,
-`mob.provision`, `mob.doctor`, `mob.battery_bench_*`) plus their backing
-modules (`MobDev.Discovery.{Android,IOS}`, `MobDev.NativeBuild`,
-`MobDev.OtpDownloader`, `MobDev.Deployer`, `MobDev.Emulators`).
+`mob.provision`, `mob.doctor`, `mob.insider`, `mob.battery_bench_*`) plus their
+backing modules (`MobDev.Discovery.{Android,IOS}`, `MobDev.NativeBuild`,
+`MobDev.OtpDownloader`, `MobDev.Deployer`, `MobDev.Emulators`, `MobDev.Insider`).
 
 The **release tooling** lives at `scripts/release/` — shell scripts for
 cross-compiling OTP for Android arm64/arm32, iOS sim, and iOS device, then
@@ -820,6 +820,7 @@ rename — users have muscle memory by now.
 - `lib/mix/tasks/mob.watch.ex` — `mix mob.watch`
 - `lib/mix/tasks/mob.connect.ex` — `mix mob.connect`
 - `lib/mix/tasks/mob.devices.ex` — `mix mob.devices`
+- `lib/mix/tasks/mob.insider.ex` — `mix mob.insider` (thin shell); `lib/mob_dev/insider.ex` — `MobDev.Insider`, its pure kernel (arg split, node selection, `insider-lab` command, printed text)
 - `lib/mob_dev/icon_generator.ex` — robot avatar generation + platform icon resizing
 - `lib/mix/tasks/mob.icon.ex` — `mix mob.icon [--source PATH]`
 - `lib/mix/tasks/mob/adopt.ex` — `mix mob.adopt` orchestrator (install Mob into an existing Phoenix project)
@@ -945,6 +946,32 @@ Write small named functions in `<your_app>.IexHelpers`, push with
 `mix mob.deploy`, call by RPC. That keeps the Mac-side script
 minimal and debuggable, and the helpers double as documentation
 of the operations you actually need.
+
+### Observing a running app (Insider)
+
+`mix mob.insider` points [Insider](https://hexdocs.pm/insider)'s CLI
+(`insider-lab`, `mix escript.install hex insider_lab`) at the project's node:
+without arguments it prints the `N=(--node ... --cookie-file ...)` line and the
+core `insider-lab live` commands; `mix mob.insider OPERATION [ARGS...]` runs
+one (`help`, `report` without a target; `reports` only with `--node`/`--device`). Dev builds deployed with
+`mix mob.deploy` only: the app needs
+`if config_env() == :dev, do: config(:insider, :environment, :development)`
+(Mix never runs on a device, so Insider can't tell the environment otherwise).
+`mix mob.release` also runs in MIX_ENV=dev (mob_dev is `only: :dev` in
+generated apps), so that branch reaches releases too; the release paths bake
+the config with `MobDev.AppConfig`'s `release: true`, which forces
+`:insider` to `[environment: :production]`, and write it outside `_build`
+(where a concurrent `mix mob.watch` rewrites the dev one): iOS into the
+release's scratch dir, copied by `release_device.sh` over the ebin's copy
+(`MOB_RELEASE_APP_CONFIG`); Android into the staging copy
+(`ReleaseAndroid.add_app_beams!`). Keep it that way when touching either path:
+a release that opts into distribution would otherwise be observable on real
+user data. No `:insider` dependency: `capabilities --load`
+pushes it into the node. The cookie file is
+`MobDev.DistCookie.default_path(bundle_id)`. Nodes come from the Mac's EPMD
+(`Tunnel.epmd_names/0`): simulators, and Android only after
+`mob.connect --no-iex` made the tunnels. insider-lab refuses non-loopback nodes
+(`non_loopback_host`), so a physical iPhone (`<app>_ios@<ip>`) can't be observed.
 
 ---
 

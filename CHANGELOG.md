@@ -16,6 +16,68 @@
   offers both ways to keep a lock on purpose: `orientations` (iOS and
   Android) or `ios_orientations` (iOS only).
 
+- **`mix mob.insider`: observe the running dev app with
+  [Insider](https://hexdocs.pm/insider).** Without arguments it prints, for
+  each running node of the project, the `N=(--node ... --cookie-file ...)`
+  target for `insider-lab live` and the core commands (`capabilities --load`,
+  `welcome`, `start`, `mark`, `digest --since-mark`, `events`, `stop`).
+  `mix mob.insider OPERATION [ARGS...]` runs `insider-lab live OPERATION` on
+  the node (`--node` / `--device` choose among several) and exits with its
+  status; `help` and `report` run without a target, as does `reports` unless
+  `--node`/`--device` names one, and a flag before the operation is a usage
+  error. A node deployed with a custom `--node-suffix` is reached with
+  `--node`; when no node is found, the names that start with the app's are
+  listed. The cookie file is the project's
+  private distribution cookie. Works on iOS simulators, and on Android
+  emulators and phones after `mix mob.connect --no-iex`; physical iPhones are
+  not supported (insider-lab observes only nodes on this Mac). Dev builds
+  deployed with `mix mob.deploy` only: the app needs
+  `if config_env() == :dev, do: config(:insider, :environment, :development)`.
+  Needs the CLI: `mix escript.install hex insider_lab`, with Mix's escripts
+  directory on PATH (the task also finds it there when it isn't).
+
+### Fixed
+
+- **Apps without exqlite build natively (MOB-609).** Every native build
+  decides from the dependency tree (`MobDev.Exqlite.c_src/1`, exqlite
+  directly or through ecto_sqlite3) whether the app gets a SQLite NIF: the
+  Android `-Dexqlite_src` flag, the iOS simulator `.so`, the iOS device `.a`
+  and its static NIF table row, and `mix mob.release --ios`. A leftover
+  `deps/exqlite`, a `_build` copy, a stale `mix.lock` entry or a cached
+  `sqlite3_nif.a` no longer counts, and an Android build without exqlite
+  removes the `libsqlite3_nif.so` an earlier build left in `jniLibs/`.
+
+  **Upgrading an existing app without exqlite** (including one with exqlite
+  only `only: :test`): its Android `build.zig` requires `-Dexqlite_src`, so
+  update it and `CMakeLists.txt` from mob_new's templates (mob_new with
+  MOB-609). In `build.zig`, declare
+  `const exqlite_src = b.option([]const u8, "exqlite_src", "...") orelse "";`
+  and add `if (exqlite_src.len == 0) return;` before the exqlite / SQLite NIF
+  block. In `CMakeLists.txt`, build `sqlite3_nif` only
+  `if(NOT EXISTS "${ZIG_LIB_SO}" AND EXISTS "${MOB_DEPS_DIR}/exqlite/c_src/sqlite3_nif.c")`.
+  Until then the Android build stops with those steps, and `mix mob.doctor`
+  warns. Apps that depend on exqlite need no change.
+
+### Changed
+
+- **Release builds force Insider's environment to production.**
+  `mix mob.release` runs in the dev Mix env (mob_dev is a dev-only
+  dependency), so its baked app config took `config_env() == :dev` branches,
+  including `config :insider, :environment, :development`. The iOS and
+  Android release builds now bake `config :insider, environment: :production`
+  in place of any `:insider` config the app sets, so Insider refuses to
+  observe a release even when it opts into distribution. Dev deploys keep the
+  app's config.
+
+- **A new plugin's release workflow no longer tags or creates a GitHub
+  Release without its secrets.** `mix mob.new_plugin`'s
+  `.github/workflows/release.yml` used to tag the `mix.exs` version and
+  create the Release on every push that touched `mix.exs`, even with no
+  `HEX_API_KEY` or `MOB_PLUGIN_SIGN_KEY`, so a later publish came from a
+  different commit than the tag. Both steps now run only when both secrets
+  are set, and the workflow says so in a notice otherwise. Existing plugins
+  can copy the two `if:` lines.
+
 ## [0.7.36] - 2026-12-02
 
 ### Added

@@ -106,6 +106,83 @@ defmodule MobDev.ReleaseScriptTest do
     end
   end
 
+  # MOB-609: the SQLite NIF was built and linked whenever `$BUILD_LIB/exqlite`
+  # existed, which a removed ecto_sqlite3 leaves behind. Runs the script's
+  # exqlite block with a recording CC and ar.
+  describe "SQLite NIF only when the app depends on exqlite" do
+    setup do
+      tmp = Path.join(System.tmp_dir!(), "mob_609_release_#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(tmp) end)
+
+      ebin = Path.join(tmp, "_build/prod/lib/exqlite/ebin")
+      File.mkdir_p!(ebin)
+      File.write!(Path.join(ebin, "exqlite.app"), ~s|{application,exqlite,[{vsn,"0.36.0"}]}.|)
+      File.write!(Path.join(ebin, "Elixir.Exqlite.beam"), "")
+      File.mkdir_p!(Path.join(tmp, "deps/exqlite/c_src"))
+      File.mkdir_p!(Path.join(tmp, "vendor/exqlite/c_src"))
+      File.write!(Path.join(tmp, "mix.lock"), ~s|  "exqlite": {:hex, :exqlite, "0.36.0", "x"},\n|)
+
+      bin = Path.join(tmp, "bin")
+      File.mkdir_p!(bin)
+      # Records its arguments and creates its -o output (cc) or archive (ar).
+      for {name, body} <- [
+            {"fakecc",
+             ~S|echo "$@" >> "$LOG"; while [ $# -gt 1 ]; do [ "$1" = -o ] && : > "$2"; shift; done|},
+            {"fakear", ~S|echo "ar $@" >> "$LOG"; : > "$2"|},
+            {"xcrun", ~S|echo "$(dirname "$0")/fakear"|}
+          ] do
+        File.write!(Path.join(bin, name), "#!/bin/sh\n#{body}\n")
+        File.chmod!(Path.join(bin, name), 0o755)
+      end
+
+      {:ok, tmp: tmp}
+    end
+
+    defp run_exqlite_block(sh, tmp, exqlite_src) do
+      [block] = Regex.run(~r/^SQLITE_STATIC_LIB=""\n.*?^fi\n/ms, sh)
+
+      env = [
+        {"MOB_EXQLITE_SRC", exqlite_src},
+        {"BUILD_LIB", Path.join(tmp, "_build/prod/lib")},
+        {"OTP_ROOT", Path.join(tmp, "otp")},
+        {"ERTS_VSN", "erts-1"},
+        {"MOB_RELEASE_SCRATCH", Path.join(tmp, "scratch")},
+        {"CC", Path.join(tmp, "bin/fakecc")},
+        {"LOG", Path.join(tmp, "log")},
+        {"PATH", Path.join(tmp, "bin") <> ":" <> System.get_env("PATH")}
+      ]
+
+      {out, 0} =
+        System.cmd("bash", ["-ec", block <> ~S|echo "SQLITE_STATIC_LIB=$SQLITE_STATIC_LIB"|],
+          cd: tmp,
+          env: env,
+          stderr_to_stdout: true
+        )
+
+      out
+    end
+
+    test "no exqlite: nothing built or linked, whatever _build and deps hold",
+         %{sh: sh, tmp: tmp} do
+      assert run_exqlite_block(sh, tmp, "") =~ ~r/^SQLITE_STATIC_LIB=$/m
+      refute File.exists?(Path.join(tmp, "log"))
+      assert Path.wildcard(Path.join(tmp, "otp/lib/exqlite-*")) == []
+    end
+
+    test "exqlite: built from MOB_EXQLITE_SRC and linked", %{sh: sh, tmp: tmp} do
+      src = Path.join(tmp, "vendor/exqlite/c_src")
+      static_lib = Path.join(tmp, "otp/lib/exqlite-0.36.0/priv/sqlite3_nif.a")
+
+      assert run_exqlite_block(sh, tmp, src) =~ "SQLITE_STATIC_LIB=#{static_lib}\n"
+
+      log = File.read!(Path.join(tmp, "log"))
+      assert log =~ "-c #{src}/sqlite3_nif.c"
+      assert log =~ "-c #{src}/sqlite3.c"
+      refute log =~ "deps/exqlite"
+      assert File.exists?(static_lib)
+    end
+  end
+
   describe "Mix env" do
     # A MIX_ENV=prod release compiles into _build/prod; a hard-coded
     # _build/dev shipped stale dev BEAMs, or none at all.
@@ -114,6 +191,55 @@ defmodule MobDev.ReleaseScriptTest do
       assert sh =~ ~s|for lib_dir in "$BUILD_LIB"/*/ebin; do|
       assert sh =~ ~s|echo "ERROR: no compiled BEAMs under $BUILD_LIB" >&2|
       refute sh =~ "_build/dev"
+    end
+
+    # The release's app config (Insider forced to production) is written
+    # outside _build, where `mix mob.watch` rewrites the dev one, and copied
+    # over the copy the app's ebin brought along.
+    @tag :tmp_dir
+    test "ships MOB_RELEASE_APP_CONFIG over the app ebin's mob_app_config.beam",
+         %{sh: sh, tmp_dir: dir} do
+      [block] =
+        Regex.run(
+          Regex.compile!(
+            "^for lib_dir in \"\\$BUILD_LIB\"/\\*/ebin; do\\n.*?^cp \"\\$\\{MOB_RELEASE_APP_CONFIG.*?\\n",
+            "ms"
+          ),
+          sh
+        )
+
+      ebin = Path.join(dir, "build/lib/my_app/ebin")
+      File.mkdir_p!(ebin)
+      File.write!(Path.join(ebin, "mob_app_config.beam"), "dev")
+      File.write!(Path.join(ebin, "my_app.beam"), "app")
+      File.write!(Path.join(dir, "release_config.beam"), "release")
+      beams = Path.join(dir, "beams")
+      File.mkdir_p!(beams)
+
+      env = [
+        {"BUILD_LIB", Path.join(dir, "build/lib")},
+        {"BEAMS_DIR", beams},
+        {"MOB_RELEASE_APP_CONFIG", Path.join(dir, "release_config.beam")}
+      ]
+
+      assert {_, 0} = System.cmd("bash", ["-euc", block], env: env, stderr_to_stdout: true)
+      assert File.read!(Path.join(beams, "mob_app_config.beam")) == "release"
+      assert File.read!(Path.join(beams, "my_app.beam")) == "app"
+
+      assert {out, status} =
+               System.cmd("bash", ["-euc", block],
+                 env:
+                   List.keyreplace(
+                     env,
+                     "MOB_RELEASE_APP_CONFIG",
+                     0,
+                     {"MOB_RELEASE_APP_CONFIG", nil}
+                   ),
+                 stderr_to_stdout: true
+               )
+
+      assert status != 0
+      assert out =~ "MOB_RELEASE_APP_CONFIG not set"
     end
   end
 
