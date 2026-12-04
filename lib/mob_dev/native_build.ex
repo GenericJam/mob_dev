@@ -1727,8 +1727,9 @@ defmodule MobDev.NativeBuild do
   defp install_failures_result(failed) do
     {:error,
      "APK install failed on #{Enum.join(failed, ", ")}. Stopped before pushing the " <>
-       "OTP runtime and BEAMs, so no device runs new code on an old native build. " <>
-       "Fix the device and deploy again, or pass --device to deploy to the others."}
+       "OTP runtime and BEAMs, so no device runs new code on an old native build " <>
+       "(devices that did install also need a redeploy). Fix the device and deploy " <>
+       "again, or deploy to each other device with --device <id>."}
   end
 
   defp install_apk(serial, apk, bundle_id) do

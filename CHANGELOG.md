@@ -14,12 +14,13 @@
   nothing and is reported with its reason (plus a hint to free space for the
   storage case).
 
-- **A failed Android install stops the deploy.** The deploy used to go on
-  to push the OTP runtime and BEAMs and restart the app, ending in success,
-  even when a device's APK install had failed. Now the native build fails,
-  naming each device and reason, and nothing is pushed, so no device runs
-  new Elixir on an old native build. Deploy to the other devices with
-  `--device`.
+- **A failed Android install stops the deploy.** Before, the deploy could go
+  on to push the OTP runtime and BEAMs and restart the app even though a
+  device's APK install had failed. Now the native build fails, naming each
+  device and reason, and nothing is pushed, so no device runs new Elixir on
+  an old native build. Devices whose install succeeded in that run also need
+  a redeploy: fix the failing device and deploy again, or deploy to each
+  other device with `--device <id>`.
 
 ### Removed
 
