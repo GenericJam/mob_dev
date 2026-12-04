@@ -1,6 +1,14 @@
 defmodule MobDev.Exqlite do
   @moduledoc """
-  The compile-time defines mob builds exqlite's SQLite amalgamation with.
+  Whether a project builds exqlite's SQLite NIF, and the compile-time defines
+  mob builds the SQLite amalgamation with.
+
+  `c_src/1` is the one answer to "does this app get a SQLite NIF?" for every
+  native build: the Android `build.zig` (`-Dexqlite_src`), the iOS simulator
+  `.so`, the iOS device `.a` and its static NIF table entry, and
+  `mix mob.release --ios`. An app that doesn't depend on exqlite gets no
+  SQLite NIF at all, whatever a removed dependency left in `deps/`, `_build/`
+  or the OTP cache (MOB-609).
 
   On the host, exqlite compiles `sqlite3.c` with its own Makefile, which
   enables FTS3/4/5, R*Tree, Geopoly, math functions and more. On a phone,
@@ -40,6 +48,20 @@ defmodule MobDev.Exqlite do
     "SQLITE_OMIT_DEPRECATED=1",
     "SQLITE_ENABLE_DBSTAT_VTAB=1"
   ]
+
+  @doc """
+  exqlite's C source directory when exqlite is in the project's dependency
+  tree (directly or through `ecto_sqlite3`), else `nil`.
+
+  The tree is `Mix.Project.deps_paths/0`: what `mix.exs` and `mix.lock`
+  resolve to now. A `deps/exqlite` or `_build/*/lib/exqlite` left behind by a
+  removed dependency, or an `exqlite` entry that `mix.lock` kept after
+  `ecto_sqlite3` was dropped, is not in it.
+  """
+  @spec c_src(%{atom() => Path.t()}) :: Path.t() | nil
+  def c_src(deps_paths \\ Mix.Project.deps_paths())
+  def c_src(%{exqlite: dir}), do: Path.join(dir, "c_src")
+  def c_src(_deps_paths), do: nil
 
   @doc "The defines, as `NAME=VALUE` strings."
   @spec defines() :: [String.t()]

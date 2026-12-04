@@ -1293,6 +1293,31 @@ defmodule MobDev.NativeBuildTest do
   # (`pythonx_in_project?/1` + `python_apple_support_env/2`) is still public
   # and tested in the surrounding describe block.
 
+  # MOB-609: build.zig compiles the SQLite NIF only when it gets -Dexqlite_src,
+  # and a libsqlite3_nif.so left in jniLibs/ by an earlier build with exqlite
+  # would still be packaged.
+  describe "android_exqlite_args/2" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "mob_609_jnilibs_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "libsqlite3_nif.so"), "stale")
+      on_exit(fn -> File.rm_rf!(dir) end)
+      {:ok, dir: dir}
+    end
+
+    test "without exqlite: no flag, and the old libsqlite3_nif.so is gone", %{dir: dir} do
+      assert NativeBuild.android_exqlite_args(nil, dir) == []
+      refute File.exists?(Path.join(dir, "libsqlite3_nif.so"))
+    end
+
+    test "with exqlite: -Dexqlite_src, and jniLibs left to build.zig", %{dir: dir} do
+      assert NativeBuild.android_exqlite_args("/app/deps/exqlite/c_src", dir) ==
+               ["-Dexqlite_src=/app/deps/exqlite/c_src"]
+
+      assert File.exists?(Path.join(dir, "libsqlite3_nif.so"))
+    end
+  end
+
   describe "install_exqlite_decision/2" do
     setup do
       tmp =
