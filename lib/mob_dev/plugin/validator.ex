@@ -58,10 +58,12 @@ defmodule MobDev.Plugin.Validator do
     |> add_mob_version_error(manifest, installed_mob_version)
     |> add_nif_module_errors(manifest)
     |> add_swift_struct_errors(manifest)
+    |> add_swift_init_errors(manifest)
     |> add_composable_errors(manifest)
     |> add_swift_import_errors(manifest, plugin_dir)
     |> add_android_permission_errors(manifest, plugin_dir)
     |> add_warnings(manifest)
+    |> add_swift_send_warnings(manifest, plugin_dir)
   end
 
   # iOS frameworks the host always links — a plugin doesn't have to redeclare
@@ -536,8 +538,9 @@ defmodule MobDev.Plugin.Validator do
   end
 
   # ui_components.ios.swift_struct names the SwiftUI struct the iOS bootstrap
-  # codegen instantiates (`StructName(props: props)`). It must therefore be a
-  # valid Swift identifier — the codegen pastes it straight into source.
+  # codegen instantiates (`StructName(props: props)`, plus `send: send` with
+  # `swift_init: :props_send`). It must therefore be a valid Swift identifier
+  # — the codegen pastes it straight into source.
   # Catch a bad value at validate time rather than at swiftc time, where the
   # error is far from the manifest that produced it.
   @swift_identifier_pattern ~r/^[A-Za-z_][A-Za-z0-9_]*$/
@@ -569,6 +572,128 @@ defmodule MobDev.Plugin.Validator do
     "ui_components.ios.swift_struct #{inspect(value)} must be a Swift " <>
       "identifier matching /^[A-Za-z_][A-Za-z0-9_]*$/ (e.g. \"MobSignaturePadView\") — " <>
       "the iOS bootstrap codegen instantiates it as `<StructName>(props: props)`"
+  end
+
+  # ui_components.ios.swift_init picks the initializer the iOS bootstrap calls:
+  # `:props` (the default) or `:props_send`, which hands the view the
+  # registry's send closure (MOB-585).
+  @swift_inits [:props, :props_send]
+
+  defp add_swift_init_errors(result, manifest) when is_map(manifest) do
+    errs =
+      for c <- Map.get(manifest, :ui_components, []),
+          is_map(c),
+          ios = c[:ios],
+          is_map(ios),
+          Map.has_key?(ios, :swift_init),
+          err = swift_init_error(ios[:swift_init]),
+          do: err
+
+    %{result | errors: result.errors ++ errs}
+  end
+
+  defp add_swift_init_errors(result, _manifest), do: result
+
+  @doc false
+  # Shared with `MobDev.Plugin.IOSBootstrap.swift_source/1`, which stops the
+  # build on a value it can't turn into an initializer call.
+  @spec swift_init_error(term()) :: String.t() | nil
+  def swift_init_error(value) when value in @swift_inits, do: nil
+
+  def swift_init_error(value) do
+    "ui_components.ios.swift_init #{inspect(value)} must be :props (the default: " <>
+      "the iOS bootstrap calls `<StructName>(props: props)`) or :props_send " <>
+      "(`<StructName>(props: props, send: send)`)"
+  end
+
+  # The manifest says which initializer the bootstrap calls; the plugin's Swift
+  # says which one the struct has. When they disagree the host's Swift compile
+  # fails, or (a `send` with a default) the view never gets the closure. Read
+  # heuristically from the source, so a warning, not an error.
+  defp add_swift_send_warnings(result, manifest, plugin_dir) when is_map(manifest) do
+    sources =
+      for rel <- declared_swift_files(manifest),
+          {:ok, source} <- [File.read(Path.join(plugin_dir, rel))],
+          do: source
+
+    warns =
+      for c <- Map.get(manifest, :ui_components, []),
+          is_map(c),
+          ios = c[:ios],
+          is_map(ios),
+          swift_struct = ios[:swift_struct],
+          is_binary(swift_struct),
+          swift_init = Map.get(ios, :swift_init, :props),
+          warning =
+            swift_send_warning(
+              swift_struct,
+              swift_init,
+              swift_struct_takes_send(sources, swift_struct)
+            ),
+          do: warning
+
+    %{result | warnings: result.warnings ++ warns}
+  end
+
+  defp add_swift_send_warnings(result, _manifest, _plugin_dir), do: result
+
+  defp swift_send_warning(swift_struct, :props_send, false) do
+    "ui_components.ios.swift_init is :props_send, but #{swift_struct} in ios.swift_files " <>
+      "declares no `send` (a `let send: MobNativeSend` property or an init taking " <>
+      "`send:`) — the host build would fail at `#{swift_struct}(props: props, send: send)`"
+  end
+
+  defp swift_send_warning(swift_struct, :props, true) do
+    "#{swift_struct} declares `send`, but ui_components.ios.swift_init is not :props_send — " <>
+      "the iOS bootstrap calls `#{swift_struct}(props: props)`, so the view never gets the " <>
+      "send closure (or the host build fails). Add `swift_init: :props_send`"
+  end
+
+  defp swift_send_warning(_swift_struct, _swift_init, _takes_send), do: nil
+
+  # A `send` stored property, or an init with a `send:` parameter.
+  @swift_send_member ~r/\b(?:let|var)\s+send\s*:|\binit\s*\([^)]*\bsend\s*:/
+
+  @doc false
+  # Whether `swift_struct`, as declared in `sources` (its `struct` body and any
+  # `extension` of it), takes `send`. `:not_found` when no source declares the
+  # struct: there is nothing to compare. Line comments are ignored.
+  @spec swift_struct_takes_send([String.t()], String.t()) :: boolean() | :not_found
+  def swift_struct_takes_send(sources, swift_struct) do
+    name = Regex.escape(swift_struct)
+    sources = Enum.map(sources, &String.replace(&1, ~r{//[^\n]*}, ""))
+
+    if Enum.any?(sources, &Regex.match?(~r/\bstruct\s+#{name}\b/, &1)) do
+      sources
+      |> Enum.flat_map(&type_bodies(&1, name))
+      |> Enum.any?(&Regex.match?(@swift_send_member, &1))
+    else
+      :not_found
+    end
+  end
+
+  defp type_bodies(source, name) do
+    for [{start, len}] <-
+          Regex.scan(~r/\b(?:struct|extension)\s+#{name}\b[^{]*\{/, source, return: :index) do
+      offset = start + len
+      balanced_body(binary_part(source, offset, byte_size(source) - offset))
+    end
+  end
+
+  # `rest` starts just inside an opening brace; returns up to its closing one.
+  defp balanced_body(rest) do
+    end_at =
+      rest
+      |> :binary.matches(["{", "}"])
+      |> Enum.reduce_while(1, fn {pos, 1}, depth ->
+        depth = if :binary.at(rest, pos) == ?{, do: depth + 1, else: depth - 1
+        if depth == 0, do: {:halt, {:end, pos}}, else: {:cont, depth}
+      end)
+
+    case end_at do
+      {:end, pos} -> binary_part(rest, 0, pos)
+      _unclosed -> rest
+    end
   end
 
   # ui_components.android.factory opts into generated registration and names

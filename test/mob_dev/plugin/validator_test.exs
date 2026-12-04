@@ -293,6 +293,139 @@ defmodule MobDev.Plugin.ValidatorTest do
                "expected #{inspect(bad)} to be rejected as a factory"
       end
     end
+
+    # MOB-585: swift_init picks the initializer the iOS bootstrap calls.
+    defp swift_view_manifest(ios_extra) do
+      @base
+      |> Map.put(:ios, %{swift_files: ["priv/native/ios/TapView.swift"]})
+      |> Map.put(:ui_components, [
+        %{
+          tag: "Tap",
+          atom: :tap,
+          ios: Map.merge(%{view_module: "Demo_Tap_View", swift_struct: "TapView"}, ios_extra),
+          android: %{composable: "Demo_Tap_View"}
+        }
+      ])
+    end
+
+    defp write_swift!(dir, source) do
+      path = Path.join(dir, "priv/native/ios/TapView.swift")
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, source)
+    end
+
+    @props_only_view """
+    import SwiftUI
+    struct TapView: View {
+        let props: [String: Any]
+        // let send: MobNativeSend  (not yet)
+        var body: some View { Text("x") }
+    }
+    """
+
+    @send_view """
+    import SwiftUI
+    struct TapView: View {
+        let props: [String: Any]
+        let send: MobNativeSend
+        var body: some View { Button("tap") { send("tapped", [:]) } }
+    }
+    """
+
+    test "accepts swift_init :props and :props_send when the struct agrees", %{dir: dir} do
+      write_swift!(dir, @props_only_view)
+
+      assert %{errors: [], warnings: w} =
+               Validator.validate_plugin(
+                 swift_view_manifest(%{swift_init: :props}),
+                 dir,
+                 "0.6.20"
+               )
+
+      refute Enum.any?(w, &(&1 =~ "send"))
+
+      write_swift!(dir, @send_view)
+
+      assert %{errors: [], warnings: w} =
+               Validator.validate_plugin(
+                 swift_view_manifest(%{swift_init: :props_send}),
+                 dir,
+                 "0.6.20"
+               )
+
+      refute Enum.any?(w, &(&1 =~ "send"))
+    end
+
+    test "rejects a swift_init the bootstrap can't call", %{dir: dir} do
+      write_swift!(dir, @send_view)
+
+      for bad <- [:props_and_send, "props_send", nil] do
+        assert %{errors: errs} =
+                 Validator.validate_plugin(swift_view_manifest(%{swift_init: bad}), dir, "0.6.20")
+
+        assert Enum.any?(errs, &(&1 =~ "swift_init #{inspect(bad)}")),
+               "expected #{inspect(bad)} rejected"
+      end
+    end
+
+    test "warns when the struct takes send but the manifest doesn't opt in", %{dir: dir} do
+      write_swift!(dir, @send_view)
+
+      assert %{errors: [], warnings: w} =
+               Validator.validate_plugin(swift_view_manifest(%{}), dir, "0.6.20")
+
+      assert Enum.any?(w, &(&1 =~ "TapView declares `send`" and &1 =~ "swift_init: :props_send"))
+    end
+
+    test "warns when the manifest opts in but the struct has no send", %{dir: dir} do
+      write_swift!(dir, @props_only_view)
+
+      assert %{errors: [], warnings: w} =
+               Validator.validate_plugin(
+                 swift_view_manifest(%{swift_init: :props_send}),
+                 dir,
+                 "0.6.20"
+               )
+
+      assert Enum.any?(w, &(&1 =~ "TapView(props: props, send: send)"))
+    end
+  end
+
+  describe "swift_struct_takes_send/2" do
+    test "finds a send property or a send: init in the struct or an extension of it" do
+      assert Validator.swift_struct_takes_send(
+               ["struct V: View {\n  var send: MobNativeSend?\n}"],
+               "V"
+             )
+
+      assert Validator.swift_struct_takes_send(
+               [
+                 "struct V: View { let props: [String: Any]; var body: some View { EmptyView() } }",
+                 "extension V {\n  init(props: [String: Any], send: @escaping MobNativeSend) { self.props = props }\n}"
+               ],
+               "V"
+             )
+    end
+
+    test "ignores another struct's send and commented-out code" do
+      sources = [
+        """
+        struct Other { let send: MobNativeSend }
+        struct V: View {
+            let props: [String: Any]
+            // let send: MobNativeSend
+            var body: some View { Text("x") }
+        }
+        struct VTail { let send: MobNativeSend }
+        """
+      ]
+
+      refute Validator.swift_struct_takes_send(sources, "V")
+    end
+
+    test "is :not_found when no source declares the struct" do
+      assert Validator.swift_struct_takes_send(["struct Other {}"], "V") == :not_found
+    end
   end
 
   describe "validate_swift_imports/2" do
