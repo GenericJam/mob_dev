@@ -12,10 +12,12 @@ defmodule MobDev.HarnessCalls do
   mob lists the harness NIFs once, as the `-harness_nifs` attribute of
   `mob_nif`; this reads it from the app's compiled mob, without loading the
   module (its `on_load` needs the native library). The scan covers the app's own
-  BEAMs, not its dependencies, where `Mob.Test` calls these by design. It
-  disassembles each module, so it finds remote calls and `&:mob_nif.f/a`
-  captures, with the calling function and line; a call whose module or
-  function is computed at runtime (`apply(mod, fun, args)`) is not seen.
+  BEAMs (`Mix.Project.compile_path/0`), not its dependencies, where `Mob.Test`
+  calls these by design; app code kept in a path dependency is not scanned
+  either. It disassembles each module, so it finds remote calls and
+  `&:mob_nif.f/a` captures, with the calling function and line; a call whose
+  module or function is computed at runtime (`apply(mod, fun, args)`) is not
+  seen.
   """
 
   @type nif :: {atom(), non_neg_integer()}
@@ -65,12 +67,15 @@ defmodule MobDev.HarnessCalls do
   """
   @spec harness_nifs(Path.t()) :: {:ok, MapSet.t(nif())} | :unlisted
   def harness_nifs(beam_path) do
-    {:ok, {:mob_nif, [attributes: attributes]}} =
-      :beam_lib.chunks(String.to_charlist(beam_path), [:attributes])
+    case :beam_lib.chunks(String.to_charlist(beam_path), [:attributes]) do
+      {:ok, {:mob_nif, [attributes: attributes]}} ->
+        case Keyword.get(attributes, :harness_nifs) do
+          nil -> :unlisted
+          nifs -> {:ok, MapSet.new(nifs)}
+        end
 
-    case Keyword.get(attributes, :harness_nifs) do
-      nil -> :unlisted
-      nifs -> {:ok, MapSet.new(nifs)}
+      {:error, :beam_lib, reason} ->
+        Mix.raise("mix mob.release: can't read #{beam_path}: #{inspect(reason)}")
     end
   end
 
@@ -98,39 +103,61 @@ defmodule MobDev.HarnessCalls do
   end
 
   defp module_calls(beam_path, nifs) do
-    {:beam_file, module, _exports, _attributes, _info, code} =
-      :beam_disasm.file(String.to_charlist(beam_path))
+    case :beam_disasm.file(String.to_charlist(beam_path)) do
+      {:beam_file, module, _exports, _attributes, _info, code} ->
+        for {:function, name, arity, _entry, instructions} <- code,
+            {location, nif} <- located_refs(instructions),
+            MapSet.member?(nifs, nif),
+            uniq: true do
+          {file, line} = location || {nil, nil}
+          %{module: module, function: {name, arity}, file: file, line: line, nif: nif}
+        end
 
-    for {:function, name, arity, _entry, instructions} <- code,
-        {location, instruction} <- with_locations(instructions),
-        nif <- nif_refs(instruction, []),
-        MapSet.member?(nifs, nif),
-        uniq: true do
-      {file, line} = location || {nil, nil}
-      %{module: module, function: {name, arity}, file: file, line: line, nif: nif}
+      {:error, :beam_lib, reason} ->
+        Mix.raise("mix mob.release: can't read #{beam_path}: #{inspect(reason)}")
     end
   end
 
-  # Each instruction with the source location of the `line` instruction before
-  # it (`nil` before the first, or for code the compiler gave no line).
-  defp with_locations(instructions) do
-    instructions
-    |> Enum.map_reduce(nil, fn
-      {:line, [{:location, file, line}]}, _ -> {nil, {to_string(file), line}}
-      {:line, _}, _ -> {nil, nil}
-      instruction, location -> {{location, instruction}, location}
+  # Every `:mob_nif` function a function's instructions name, with a source
+  # location: for a call, the `line` instruction before it; for a capture, the
+  # one after it, which is the call that takes the fun (the compiler loads the
+  # literal before that call's `line`), else the one before. `nil` when the
+  # compiler gave the code no line.
+  defp located_refs(instructions) do
+    {items, _} =
+      Enum.map_reduce(instructions, nil, fn
+        {:line, location}, _ -> {{:line, location(location)}, location(location)}
+        instruction, previous -> {{:refs, previous, nif_refs(instruction, [])}, previous}
+      end)
+
+    items
+    |> Enum.reverse()
+    |> Enum.reduce({[], nil}, fn
+      {:line, location}, {acc, _next} ->
+        {acc, location}
+
+      {:refs, previous, refs}, {acc, next} ->
+        located =
+          Enum.map(refs, fn
+            {:call, nif} -> {previous, nif}
+            {:capture, nif} -> {next || previous, nif}
+          end)
+
+        {located ++ acc, next}
     end)
     |> elem(0)
-    |> Enum.reject(&is_nil/1)
   end
+
+  defp location([{:location, file, line}]), do: {to_string(file), line}
+  defp location(_), do: nil
 
   # `:mob_nif` functions an instruction names: a call's `{:extfunc, m, f, a}`,
   # or an external fun inside a literal (`&:mob_nif.f/a`).
-  defp nif_refs({:extfunc, :mob_nif, name, arity}, acc), do: [{name, arity} | acc]
+  defp nif_refs({:extfunc, :mob_nif, name, arity}, acc), do: [{:call, {name, arity}} | acc]
 
   defp nif_refs(fun, acc) when is_function(fun) do
     case {Function.info(fun, :type), :erlang.fun_info_mfa(fun)} do
-      {{:type, :external}, {:mob_nif, name, arity}} -> [{name, arity} | acc]
+      {{:type, :external}, {:mob_nif, name, arity}} -> [{:capture, {name, arity}} | acc]
       _ -> acc
     end
   end
@@ -162,8 +189,9 @@ defmodule MobDev.HarnessCalls do
 
     They exist for Mob.Test and work in every development build. In a release, \
     iOS compiles them out, so the call raises (in a screen's mount, that ends the \
-    app on launch), and Android returns {:error, :not_loaded}. Use public API \
-    instead: the screen size is Mob.Device.screen_info/0.\
+    app on launch), and Android returns {:error, :not_loaded}. Remove the calls: \
+    drive the app from tests with Mob.Test, and use public API in app code (the \
+    screen size is Mob.Device.screen_info/0).\
     """
   end
 

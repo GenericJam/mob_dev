@@ -67,6 +67,13 @@ defmodule MobDev.HarnessCallsTest do
           end
 
           def capture, do: &:mob_nif.screenshot/3
+
+          # The literal is loaded before the line instruction of the call that
+          # takes it, so the line before it is the IO.puts.
+          def passed(y) do
+            IO.puts(y)
+            Task.async(&:mob_nif.ui_tree/0)
+          end
         end
         """)
 
@@ -78,7 +85,8 @@ defmodule MobDev.HarnessCallsTest do
                  line: 3,
                  nif: {:tap_xy, 2}
                },
-               %{function: {:capture, 0}, line: 7, nif: {:screenshot, 3}}
+               %{function: {:capture, 0}, line: 7, nif: {:screenshot, 3}},
+               %{function: {:passed, 1}, line: 13, nif: {:ui_tree, 0}}
              ] = HarnessCalls.find_calls(beams, @harness)
     end
 

@@ -28,7 +28,9 @@ naming each caller (module, function, file and line).
   A mob without the attribute gets a notice that the check could not run.
 - **What is scanned:** the app's own BEAMs (`Mix.Project.compile_path/0`).
   Dependencies are not: `Mob.Test` calls these by design, and dev tools
-  depend on them too.
+  depend on them too. App code kept in a path dependency is therefore not
+  scanned either; that gap is accepted rather than guessing which path
+  dependencies are the app's.
 - **How:** `:beam_disasm` on each module, collecting `:mob_nif` calls and
   external-fun literals (`&:mob_nif.tap/1` is a literal, not an import, so
   the imports chunk alone misses it). A call through a computed module or
@@ -39,7 +41,10 @@ naming each caller (module, function, file and line).
 A development-build warning was rejected: it fires only when the code path
 runs, and only if someone reads the log; the failure is at release, so the
 check belongs there, and it costs nothing at runtime. No flag skips the
-check: there is no case where shipping the call works.
+check. Code can survive the call (Android returns an error tuple, and the
+iOS raise can be rescued), but whatever the call was for does not work in
+the shipped app, and refusing is what would have caught ChoirCoach's case.
+Add an allowlist if a real app needs one.
 
 ## Consequences
 
