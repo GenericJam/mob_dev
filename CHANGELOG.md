@@ -13,6 +13,7 @@
   files alone. `ios_orientations` still works for iOS alone; set with
   `orientations` it must agree, and the build refuses a mismatch.
   (`MobDev.AppOrientation`)
+
 - **`mix mob.insider`: observe the running dev app with
   [Insider](https://hexdocs.pm/insider).** Without arguments it prints, for
   each running node of the project, the `N=(--node ... --cookie-file ...)`
@@ -43,8 +44,6 @@
   in place of any `:insider` config the app sets, so Insider refuses to
   observe a release even when it opts into distribution. Dev deploys keep the
   app's config.
-
-### Changed
 
 - **A new plugin's release workflow no longer tags or creates a GitHub
   Release without its secrets.** `mix mob.new_plugin`'s
