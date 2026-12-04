@@ -15,7 +15,9 @@ defmodule MobDev.IosLayoutPlist do
       Sets `UIDeviceFamily`. Without iPad, an iPad runs the app letterboxed
       in iPhone compatibility mode, and it can't join Split View. An App Store
       app that has shipped iPad support can't drop it in an update.
-    * `ios_orientations` — `:all`, `:portrait` or `:landscape`. Sets the
+    * `orientations` — `:all`, `:portrait` or `:landscape`, for both
+      platforms (`MobDev.AppOrientation`; `ios_orientations` is the older
+      iOS-only spelling). Sets the
       iPhone `UISupportedInterfaceOrientations` (and removes any
       `UISupportedInterfaceOrientations~iphone`). iPad always declares all four
       (`UISupportedInterfaceOrientations~ipad`): iPadOS 26 rotates resizable
@@ -87,7 +89,8 @@ defmodule MobDev.IosLayoutPlist do
           | {:error, String.t()}
   def settings(cfg) do
     with {:ok, family} <- device_family(cfg[:ios_target_devices]),
-         {:ok, orientations} <- orientations(cfg[:ios_orientations]),
+         {:ok, orientation} <- MobDev.AppOrientation.setting(cfg, :ios),
+         {:ok, orientations} <- orientations(orientation),
          {:ok, multi_window} <- multi_window(cfg[:multi_window]) do
       {:ok, %{device_family: family, orientations: orientations, multi_window: multi_window}}
     end
@@ -336,7 +339,7 @@ defmodule MobDev.IosLayoutPlist do
   config: one `:ok` row when the app can run full-screen on iPad, rotate and
   join Split View, otherwise a `:warn` per problem with the exact fix.
   Problems a `mob.exs` setting chose on purpose (`ios_target_devices:
-  [:iphone]`, `ios_orientations: :portrait`) aren't warned about.
+  [:iphone]`, `orientations: :portrait`) aren't warned about.
   """
   @spec audit(String.t(), keyword()) :: [check()]
   def audit(xml, cfg) do
@@ -388,7 +391,7 @@ defmodule MobDev.IosLayoutPlist do
       cond do
         orientations == nil -> "orientations not declared"
         rotates?(orientations) -> "rotates"
-        true -> "orientation-locked (ios_orientations)"
+        true -> "orientation-locked (orientations)"
       end
 
     "#{devices}, #{rotation}, resizable"
@@ -434,10 +437,10 @@ defmodule MobDev.IosLayoutPlist do
          "ios/Info.plist allows only #{locked} on iPhone (UISupportedInterfaceOrientations), " <>
            "so the app can't rotate to fill a #{other} screen or window",
          """
-         Add to mob.exs (config :mob_dev):  ios_orientations: :all
+         Add to mob.exs (config :mob_dev):  orientations: :all
          or list all four in ios/Info.plist UISupportedInterfaceOrientations:
            #{Enum.join(@all_orientations, ", ")}
-         To keep the lock on purpose, set ios_orientations: :#{locked}\
+         To keep the lock on purpose, set orientations: :#{locked}\
          """}
     end
   end
@@ -462,7 +465,7 @@ defmodule MobDev.IosLayoutPlist do
        Add to ios/Info.plist:
          <key>UISupportedInterfaceOrientations~ipad</key>
          <array> #{Enum.map_join(@all_orientations, " ", &"<string>#{&1}</string>")} </array>
-       or set ios_orientations in mob.exs (config :mob_dev), which declares all four on iPad\
+       or set orientations in mob.exs (config :mob_dev), which declares all four on iPad\
        """}
     end
   end

@@ -278,7 +278,15 @@ defmodule MobDev.UrlSchemes do
 
       with false <- String.ends_with?(tag, "/>"),
            [{offset, _}] <- Regex.run(close, rest, return: :index) do
-        [%{name: name, tag: tag, body: binary_part(rest, 0, offset), close: body_start + offset}]
+        [
+          %{
+            name: name,
+            tag: tag,
+            start: start,
+            body: binary_part(rest, 0, offset),
+            close: body_start + offset
+          }
+        ]
       else
         _ -> []
       end
@@ -303,6 +311,34 @@ defmodule MobDev.UrlSchemes do
       nil -> no_launcher_message()
       launcher -> launcher |> launched_activity_tag(text) |> launch_mode_problem(path)
     end
+  end
+
+  @doc false
+  # The start tag of the activity the launcher opens (for an <activity-alias>
+  # launcher, its android:targetActivity) and its byte offset in `manifest`,
+  # for settings stamped onto that activity (MobDev.AppOrientation). An error
+  # names what is missing.
+  @spec main_activity_tag(String.t()) ::
+          {:ok, non_neg_integer(), String.t()}
+          | {:error, :no_launcher | :no_target | {:missing_target, String.t()}}
+  def main_activity_tag(manifest) do
+    # Blanking keeps byte offsets, so `start` indexes `manifest` itself.
+    text = blank_comments(manifest)
+
+    with %{} = launcher <-
+           Enum.find(activities(text), &launcher?(&1.body)) || {:error, :no_launcher},
+         {:ok, tag} <- launched_activity_tag(launcher, text) do
+      start = if launcher.tag == tag, do: launcher.start, else: tag_start(text, tag)
+      {:ok, start, tag}
+    else
+      {:error, _} = error -> error
+      problem -> {:error, problem}
+    end
+  end
+
+  defp tag_start(text, tag) do
+    {start, _} = :binary.match(text, tag)
+    start
   end
 
   defp launched_activity_tag(%{name: "activity", tag: tag}, _text), do: {:ok, tag}

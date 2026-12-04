@@ -546,7 +546,7 @@ defmodule MobDev.Release do
   end
 
   @doc false
-  # `mob.exs` `ios_target_devices` / `ios_orientations` / `multi_window` as
+  # `mob.exs` `ios_target_devices` / `orientations` (or `ios_orientations`) / `multi_window` as
   # newline-separated PlistBuddy commands; `release_device.sh` runs them on the
   # bundle's Info.plist exactly as the dev build does
   # (`MobDev.IosLayoutPlist.apply!/2`). Empty when no key is set. Raises on an
@@ -1040,7 +1040,7 @@ defmodule MobDev.Release do
       /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $APP_NAME"   "$APP/Info.plist"
       /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME"         "$APP/Info.plist"
 
-      # mob.exs ios_target_devices / ios_orientations / multi_window
+      # mob.exs ios_target_devices / orientations / multi_window
       # (MobDev.IosLayoutPlist): one PlistBuddy command per line. A Delete of an
       # absent key fails harmlessly; a Print checks that multi_window: true has a
       # scene manifest to extend; any other failure stops the build (set -e).
