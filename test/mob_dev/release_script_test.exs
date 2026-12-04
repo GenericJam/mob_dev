@@ -186,13 +186,20 @@ defmodule MobDev.ReleaseScriptTest do
   # A push app's TestFlight/App Store build only gets an APNs token when
   # aps-environment is in the signing entitlements (MOB-612).
   describe "distribution signing entitlements" do
-    defp release_entitlements(aps_env) do
-      file =
-        Path.join(System.tmp_dir!(), "mob_612_#{System.unique_integer([:positive])}.entitlements")
+    # Runs the block in a scratch project dir; `project_entitlements` is
+    # written to ios/app.entitlements when given. Returns {plist, output}.
+    defp release_entitlements(aps_env, project_entitlements \\ nil) do
+      dir = Path.join(System.tmp_dir!(), "mob_612_#{System.unique_integer([:positive])}")
+      file = Path.join(dir, "mob_release.entitlements")
+      File.mkdir_p!(Path.join(dir, "ios"))
+
+      if project_entitlements,
+        do: File.write!(Path.join(dir, "ios/app.entitlements"), project_entitlements)
 
       try do
         {out, status} =
           System.cmd("bash", ["-ec", Release.release_entitlements_sh()],
+            cd: dir,
             env: [
               {"TEAM_ID", "Q89CW299G8"},
               {"BUNDLE_ID", "com.example.push"},
@@ -204,14 +211,14 @@ defmodule MobDev.ReleaseScriptTest do
 
         assert status == 0, out
 
-        File.read!(file)
+        {File.read!(file), out}
       after
-        File.rm(file)
+        File.rm_rf!(dir)
       end
     end
 
     test "carries the profile's aps-environment inside the root dict" do
-      xml = release_entitlements("production")
+      {xml, _} = release_entitlements("production")
 
       assert xml =~
                ~r{<key>aps-environment</key>\s*<string>production</string>\s*</dict>\s*</plist>\s*\z}
@@ -224,17 +231,28 @@ defmodule MobDev.ReleaseScriptTest do
     end
 
     test "drops an aps-environment value that is neither production nor development" do
-      refute release_entitlements("foo<") =~ "aps-environment"
+      {xml, _} = release_entitlements("foo<")
+      refute xml =~ "aps-environment"
     end
 
     test "omits aps-environment when the profile grants none" do
-      xml = release_entitlements("")
+      {xml, out} = release_entitlements("")
       refute xml =~ "aps-environment"
+      refute out =~ "WARNING"
 
       assert xml =~
                ~r{<key>com.apple.developer.team-identifier</key>\s*<string>Q89CW299G8</string>}
 
       assert xml =~ ~r{</dict>\s*</plist>\s*\z}
+    end
+
+    test "warns when the project declares push the profile doesn't grant" do
+      project =
+        "<plist><dict><key>aps-environment</key><string>development</string></dict></plist>"
+
+      {xml, out} = release_entitlements("", project)
+      refute xml =~ "aps-environment"
+      assert out =~ "WARNING: ios/*.entitlements declares aps-environment"
     end
   end
 
