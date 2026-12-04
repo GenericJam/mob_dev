@@ -102,6 +102,13 @@ defmodule MobDev.Device do
     :"#{app_name()}_ios@127.0.0.1"
   end
 
+  @doc false
+  # Regex source of the `_<suffix>` an iOS simulator node carries after
+  # `<app>_ios` (`node_name/1`): up to 8 lowercase hex chars of the UDID.
+  # Shared by the matchers that recognise a simulator node from its name.
+  @spec ios_simulator_suffix_pattern() :: String.t()
+  def ios_simulator_suffix_pattern, do: "[0-9a-f]{1,8}"
+
   defp app_name, do: Mix.Project.config()[:app]
 
   @doc """

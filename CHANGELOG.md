@@ -20,13 +20,26 @@
   `welcome`, `start`, `mark`, `digest --since-mark`, `events`, `stop`).
   `mix mob.insider OPERATION [ARGS...]` runs `insider-lab live OPERATION` on
   the node (`--node` / `--device` choose among several) and exits with its
-  status. The cookie file is the project's private distribution cookie. Works
-  on iOS simulators and on Android emulators and phones after `mix mob.connect`;
-  physical iPhones are not supported (insider-lab observes only nodes on this
-  Mac). Dev and test builds only: the app needs
-  `if config_env() == :dev, do: config(:insider, :environment, :development)`,
-  and Insider refuses release builds. Needs the CLI:
-  `mix escript.install hex insider_lab`, with Mix's escripts directory on PATH.
+  status; `help`, `report` and `reports` run without a target, and a flag
+  before the operation is a usage error. The cookie file is the project's
+  private distribution cookie. Works on iOS simulators, and on Android
+  emulators and phones after `mix mob.connect --no-iex`; physical iPhones are
+  not supported (insider-lab observes only nodes on this Mac). Dev builds
+  deployed with `mix mob.deploy` only: the app needs
+  `if config_env() == :dev, do: config(:insider, :environment, :development)`.
+  Needs the CLI: `mix escript.install hex insider_lab`, with Mix's escripts
+  directory on PATH (the task also finds it there when it isn't).
+
+### Changed
+
+- **Release builds force Insider's environment to production.**
+  `mix mob.release` runs in the dev Mix env (mob_dev is a dev-only
+  dependency), so its baked app config took `config_env() == :dev` branches,
+  including `config :insider, :environment, :development`. The iOS and
+  Android release builds now bake `config :insider, environment: :production`
+  in place of any `:insider` config the app sets, so Insider refuses to
+  observe a release even when it opts into distribution. Dev deploys keep the
+  app's config.
 
 ### Changed
 

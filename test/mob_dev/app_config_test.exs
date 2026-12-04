@@ -79,6 +79,38 @@ defmodule MobDev.AppConfigTest do
       assert {[my_app: [greeting: "hi"]], []} = read(dir, env: :dev, target: :host)
     end
 
+    # A generated app's line. mob.release runs in the dev Mix env (mob_dev is
+    # `only: :dev`), so the branch applies to a release too.
+    @insider_dev_line """
+    if config_env() == :dev, do: config(:insider, :environment, :development)
+    config :insider, live_disclosure: :rich
+    config :my_app, greeting: "hi"
+    """
+
+    test "a dev deploy keeps the app's Insider config", %{tmp_dir: dir} do
+      write_config(dir, "config.exs", @insider_dev_line)
+
+      assert {config, []} = read(dir, env: :dev, target: :host)
+      assert config[:insider] == [environment: :development, live_disclosure: :rich]
+      assert {^config, []} = read(dir, env: :dev, target: :host, release: false)
+    end
+
+    test "a release forces Insider's environment to production, dropping its other keys",
+         %{tmp_dir: dir} do
+      write_config(dir, "config.exs", @insider_dev_line)
+
+      assert {config, []} = read(dir, env: :dev, target: :ios, release: true)
+      assert config[:insider] == [environment: :production]
+      assert config[:my_app] == [greeting: "hi"]
+    end
+
+    test "a release without any Insider config still ships production", %{tmp_dir: dir} do
+      write_config(dir, "config.exs", "config :my_app, greeting: \"hi\"\n")
+
+      assert {config, []} = read(dir, env: :dev, target: :host, release: true)
+      assert config[:insider] == [environment: :production]
+    end
+
     test "skips keys holding values that mean nothing on another VM, keeping the rest",
          %{tmp_dir: dir} do
       write_config(dir, "config.exs", """
@@ -157,6 +189,18 @@ defmodule MobDev.AppConfigTest do
       write_config(dir, "config.exs", "config :my_app, greeting: \"hello\"\n")
       AppConfig.write!(ebin, opts)
       assert on_device(File.read!(path)) == [my_app: [greeting: "hello"]]
+    end
+
+    test "release: true reaches the module the device loads", %{tmp_dir: dir} do
+      write_config(dir, "config.exs", @insider_dev_line)
+      ebin = Path.join(dir, "ebin")
+      opts = [config_path: Path.join(dir, "config/config.exs"), env: :dev, target: :host]
+
+      path = AppConfig.write!(ebin, opts ++ [release: true])
+      assert on_device(File.read!(path))[:insider] == [environment: :production]
+
+      AppConfig.write!(ebin, opts)
+      assert on_device(File.read!(path))[:insider][:environment] == :development
     end
 
     test "warns about each skipped key once, not on every regeneration", %{tmp_dir: dir} do

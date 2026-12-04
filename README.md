@@ -35,7 +35,7 @@ end
 | `mix mob.watch` | Auto-push BEAMs on file save |
 | `mix mob.watch_stop` | Stop a running `mix mob.watch` |
 | `mix mob.devices` | List connected devices and their status |
-| `mix mob.insider` | Observe the running dev app with [Insider](https://hexdocs.pm/insider): prints the `insider-lab live` target and commands, or runs one (`mix mob.insider capabilities --load`) ([see below](#observing-the-running-app-with-insider)) |
+| `mix mob.insider` | Observe the running dev app with [Insider](https://hexdocs.pm/insider): prints the `insider-lab live` target and commands, or runs one (`mix mob.insider capabilities --load`); mob_dev 0.7.37 or later ([see below](#observing-the-running-app-with-insider)) |
 | `mix mob.attest` | Prove a device is running the code you just pushed — compares module digests, not artifacts ([see below](#did-that-deploy-actually-land-mix-mobattest)) |
 | `mix mob.smoke` | Replay recorded `agent-device` UI flows on devices and check the app's own diagnostics held up ([see below](#smoke-flows-on-devices-mix-mobsmoke)) |
 | `mix mob.selftest` | Run every activated plugin's `Mob.Plugin.SelfTest` on the app running on each device ([see below](#plugin-self-tests-on-devices-mix-mobselftest)) |
@@ -977,34 +977,42 @@ Both connect to the same device nodes, can call `Mob.Test.*` and `nl/1`, and don
 ### Observing the running app with Insider
 
 [Insider](https://hexdocs.pm/insider) lets an agent watch the running app while
-it troubleshoots: Logger warnings and errors, crashes, telemetry, process and
-memory inspection. Its CLI comes from Hex; the app needs no dependency, since the
-CLI loads Insider into the node on first contact:
+it troubleshoots: Logger events (warnings and errors by default), crash and
+supervisor reports, telemetry, VM and process samples (mailbox lengths and
+message shapes, never their values). `mix mob.insider` needs mob_dev 0.7.37 or
+later. Insider's CLI comes from Hex; the app needs no dependency, since the CLI
+loads Insider into the node on first contact:
 
 ```bash
 mix escript.install hex insider_lab   # then put Mix's escripts dir (~/.mix/escripts) on PATH
 mix mob.insider                       # the N=(--node ... --cookie-file ...) target and core commands
 mix mob.insider capabilities --load   # first contact; runtime.allowed must be true
 mix mob.insider start --component logger
+mix mob.insider help start            # an operation's flags (no target needed)
 ```
 
-**Development and test builds only.** Insider trusts only the node's own
-environment, and Mix doesn't run on a device, so the app's `config/config.exs`
-carries this line (apps from `mix mob.new` have it):
+The operation comes first; `--node NODE` or `--device PATTERN` choose among
+several running nodes.
+
+**Dev builds only**, deployed with `mix mob.deploy`. Insider trusts only the
+node's own environment, and Mix doesn't run on a device, so the app's
+`config/config.exs` carries this line (apps from `mix mob.new` have it):
 
 ```elixir
 if config_env() == :dev, do: config(:insider, :environment, :development)
 ```
 
-A release build has no such setting, and Insider refuses to observe it. A dev
-node discloses values richly on the assumption that it holds no real personal
-data; if it does, also set `config :insider, :live_disclosure, :strict`.
+`mix mob.release` runs in the dev Mix env as well (mob_dev is a dev-only
+dependency), so that branch would apply to it too; mob_dev bakes release builds
+with Insider's environment forced to production instead, and Insider refuses
+them. A dev node discloses values richly on the assumption that it holds no
+real personal data; if it does, also set
+`config :insider, :live_disclosure, :strict`.
 
 Targets are the app's nodes in the Mac's EPMD: iOS simulators, and Android
-emulators and phones after `mix mob.connect` (or `--no-iex`) set up the
-tunnels. Physical iPhones are not supported: insider-lab observes only nodes on
-the Mac, and an iPhone's node is named after the phone's IP. See
-`mix help mob.insider`.
+emulators and phones after `mix mob.connect --no-iex` set up the tunnels.
+Physical iPhones are not supported: insider-lab observes only nodes on the Mac,
+and an iPhone's node is named after the phone's IP. See `mix help mob.insider`.
 
 ### MCP tool setup
 
@@ -1104,19 +1112,9 @@ uses `mob_dev_<os pid>@127.0.0.1` for itself.
 
 ## Observing the running app (Insider)
 
-Dev and test builds only; release builds are refused by Insider itself.
-`config/config.exs` has
-`if config_env() == :dev, do: config(:insider, :environment, :development)`.
-
-```bash
-mix mob.insider                       # target line N=(...) and the core insider-lab commands
-mix mob.insider capabilities --load   # first contact
-mix mob.insider start --component logger
-```
-
-Needs `insider-lab` on PATH (`mix escript.install hex insider_lab`). Works on
-iOS simulators and Android (after `mix mob.connect`), not physical iPhones.
-Docs: https://hexdocs.pm/insider
+Dev builds (`mix mob.deploy`) on simulators and Android only: run
+`mix mob.insider` (mob_dev 0.7.37 or later) and follow what it prints. See
+`mix help mob.insider`.
 
 ## Inspecting and driving the running app
 
@@ -1255,7 +1253,10 @@ deploy and native build. mob 0.9.6+ applies it at app start, so
 on your Mac at build time (its `System.get_env/1` reads your environment), and a
 key whose value is an anonymous function, pid, port or reference (a compiled
 regex is one) is left out with a warning. A config change reaches a running app
-at its next start.
+at its next start. A release build (`mix mob.release`) ships
+`config :insider, environment: :production` in place of any `:insider` config,
+so Insider never observes a release (see
+[Observing the running app with Insider](#observing-the-running-app-with-insider)).
 
 ## iOS push notifications (APNs)
 

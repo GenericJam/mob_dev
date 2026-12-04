@@ -4,6 +4,7 @@ defmodule MobDev.InsiderTest do
   alias MobDev.Insider
 
   @cookie_file "/Users/me/.mob/dist_cookies/ab10"
+  @on_path {:on_path, "/usr/local/bin/insider-lab"}
 
   # `epmd -names` on a Mac with this app on a simulator and an emulator, next
   # to other apps' nodes (one whose name starts with this app's) and the
@@ -58,8 +59,17 @@ defmodule MobDev.InsiderTest do
       assert rest == ~w(--device x --node y)
     end
 
-    test "an option first is not an operation" do
-      assert {:ok, %{operation: nil, rest: ["--load"]}} = Insider.parse_args(["--load"])
+    test "a flag before the operation is a usage error, not silently dropped" do
+      assert {:error, message} = Insider.parse_args(~w(--timeout-ms 10000 capabilities))
+      assert message =~ "--timeout-ms comes before the operation"
+      assert message =~ "OPERATION [insider-lab args...]"
+
+      assert {:error, _} = Insider.parse_args(~w(--device d134 --load))
+    end
+
+    test "selectors before the operation are fine" do
+      assert {:ok, %{operation: "capabilities", devices: ["d134"], rest: ["--timeout-ms", "9"]}} =
+               Insider.parse_args(~w(-d d134 capabilities --timeout-ms 9))
     end
 
     test "a selector without a value, or two different nodes, is an error" do
@@ -85,6 +95,15 @@ defmodule MobDev.InsiderTest do
 
     test "nothing registered is no nodes" do
       assert Insider.app_nodes([], :inspike) == []
+    end
+
+    test "an iOS suffix must be a simulator's (hex, at most 8 chars), as mob.connect reads it" do
+      names = [{"inspike_ios_d134e7bc9", 1}, {"inspike_ios_zz", 2}, {"inspike_ios_1a", 3}]
+      assert Insider.app_nodes(names, :inspike) == ["inspike_ios_1a@127.0.0.1"]
+    end
+
+    test "an app name with regex characters matches only itself" do
+      assert Insider.app_nodes([{"my_app_ios", 1}, {"myxapp_ios", 2}], "my.app") == []
     end
   end
 
@@ -119,14 +138,43 @@ defmodule MobDev.InsiderTest do
     end
   end
 
-  test "command/4 puts the target right after the operation" do
-    assert Insider.command("start", "n@127.0.0.1", @cookie_file, ~w(--component logger)) ==
-             ~w(live start --node n@127.0.0.1 --cookie-file #{@cookie_file} --component logger)
+  describe "command/4" do
+    test "puts the target right after the operation" do
+      assert Insider.command("start", "n@127.0.0.1", @cookie_file, ~w(--component logger)) ==
+               ~w(live start --node n@127.0.0.1 --cookie-file #{@cookie_file} --component logger)
+    end
+
+    test "help, report and reports get no target" do
+      for op <- ~w(help report reports) do
+        assert Insider.targetless?(op)
+        assert Insider.command(op, nil, nil, ~w(start)) == ["live", op, "start"]
+      end
+
+      refute Insider.targetless?("status")
+      refute Insider.targetless?(nil)
+    end
+  end
+
+  describe "locate_escript/3" do
+    test "PATH first, then Mix's escripts directory, else missing" do
+      on_path = fn "insider-lab" -> "/usr/local/bin/insider-lab" end
+      off_path = fn _ -> nil end
+      installed = &(&1 == "/home/me/.mix/escripts/insider-lab")
+      absent = fn _ -> false end
+
+      assert Insider.locate_escript("/home/me/.mix/escripts", on_path, installed) ==
+               {:on_path, "/usr/local/bin/insider-lab"}
+
+      assert Insider.locate_escript("/home/me/.mix/escripts", off_path, installed) ==
+               {:off_path, "/home/me/.mix/escripts/insider-lab"}
+
+      assert Insider.locate_escript("/home/me/.mix/escripts", off_path, absent) == :missing
+    end
   end
 
   describe "overview/4" do
     test "gives the N line and the core commands for one node" do
-      text = Insider.overview(["inspike_ios_d134e7bc@127.0.0.1"], @cookie_file, "/bin/il", "/x")
+      text = Insider.overview(["inspike_ios_d134e7bc@127.0.0.1"], @cookie_file, @on_path, "/x")
 
       assert text =~
                "N=(--node 'inspike_ios_d134e7bc@127.0.0.1' --cookie-file '#{@cookie_file}')"
@@ -140,25 +188,36 @@ defmodule MobDev.InsiderTest do
       assert text =~ "mix mob.insider capabilities --load"
       refute text =~ "Set N to the line"
       refute text =~ "escript.install"
+      refute text =~ "export PATH"
+      assert text =~ "`mix mob.release` builds set\nInsider's environment to production"
     end
 
     test "lists an N line per node when several run" do
-      text = Insider.overview(["a@127.0.0.1", "b@127.0.0.1"], @cookie_file, "/bin/il", "/x")
+      text = Insider.overview(["a@127.0.0.1", "b@127.0.0.1"], @cookie_file, @on_path, "/x")
 
       assert text =~ "N=(--node 'a@127.0.0.1'"
       assert text =~ "N=(--node 'b@127.0.0.1'"
       assert text =~ "Set N to the line"
     end
 
-    test "adds the install steps when insider-lab is not on PATH" do
-      text = Insider.overview(["a@127.0.0.1"], @cookie_file, nil, "/home/me/.mix/escripts")
+    test "adds the install steps when insider-lab is not installed" do
+      text = Insider.overview(["a@127.0.0.1"], @cookie_file, :missing, "/home/me/.mix/escripts")
 
       assert text =~ "mix escript.install hex insider_lab"
       assert text =~ ~s(export PATH="/home/me/.mix/escripts:$PATH")
     end
 
+    test "only the PATH step when it is installed but not on PATH" do
+      escript = {:off_path, "/home/me/.mix/escripts/insider-lab"}
+      text = Insider.overview(["a@127.0.0.1"], @cookie_file, escript, "/home/me/.mix/escripts")
+
+      assert text =~ "/home/me/.mix/escripts/insider-lab is installed but not on PATH"
+      assert text =~ ~s(export PATH="/home/me/.mix/escripts:$PATH")
+      refute text =~ "escript.install"
+    end
+
     test "quotes a path with a space or a quote as one shell word" do
-      text = Insider.overview(["a@127.0.0.1"], "/Users/Jo O'Neil/c", "/bin/il", "/x")
+      text = Insider.overview(["a@127.0.0.1"], "/Users/Jo O'Neil/c", @on_path, "/x")
       assert text =~ ~S(--cookie-file '/Users/Jo O'\''Neil/c')
     end
   end
@@ -166,7 +225,7 @@ defmodule MobDev.InsiderTest do
   test "missing_escript_message/1 says how to install and where PATH must point" do
     message = Insider.missing_escript_message("/home/me/.mix/escripts")
 
-    assert message =~ "insider-lab is not on PATH"
+    assert message =~ "insider-lab is not installed"
     assert message =~ "mix escript.install hex insider_lab"
     assert message =~ "/home/me/.mix/escripts"
   end

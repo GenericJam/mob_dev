@@ -75,8 +75,9 @@ defmodule MobDev.Release do
 
       # The script copies every `$MOB_BUILD_PATH/lib/*/ebin`; the app's own
       # carries the generated mob_app_config.beam (see MobDev.AppConfig),
-      # evaluated for the Mix env this task runs in.
-      MobDev.AppConfig.write!(Mix.Project.compile_path())
+      # evaluated for the Mix env this task runs in and baked for a release
+      # (Insider forced to production, so it refuses the build).
+      MobDev.AppConfig.write!(Mix.Project.compile_path(), release: true)
 
       project_env = project_release_env(project_swift_sources, project_nifs, plugin_archives)
       info_plist = write_release_info_plist!(activated, inputs_dir)

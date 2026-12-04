@@ -64,6 +64,45 @@ defmodule MobDev.HotPushMobExsTest do
     end)
   end
 
+  test "the Android release bakes Insider's environment as production; a dev push doesn't", %{
+    tmp_dir: dir
+  } do
+    project = setup_optional_nif_project(Path.join(dir, "insider_release"), false)
+    File.mkdir_p!(Path.join(project, "config"))
+
+    # Unconditional: this runs in MIX_ENV=test, where a generated app's
+    # `config_env() == :dev` branch would not apply.
+    File.write!(Path.join(project, "config/config.exs"), """
+    import Config
+    config :insider, :environment, :development
+    """)
+
+    Mix.ProjectStack.on_clean_slate(fn ->
+      Mix.Project.in_project(:nif_scope_opt, project, fn _ ->
+        System.put_env("MIX_BUILD_PATH", Path.join(project, "_build/dev"))
+        beam = Path.join(Mix.Project.compile_path(), "mob_app_config.beam")
+
+        ExUnit.CaptureIO.capture_io(fn -> HotPush.runtime_beam_dirs(target: :android_release) end)
+        assert baked_insider_env(beam) == :production
+
+        ExUnit.CaptureIO.capture_io(fn -> HotPush.runtime_beam_dirs() end)
+        assert baked_insider_env(beam) == :development
+      end)
+    end)
+  end
+
+  defp baked_insider_env(beam_path) do
+    {:module, mod} =
+      :code.load_binary(:mob_app_config, ~c"mob_app_config.beam", File.read!(beam_path))
+
+    # apply/3: the module doesn't exist when this file compiles.
+    apply(mod, :config, [])[:insider][:environment]
+  after
+    :code.purge(:mob_app_config)
+    :code.delete(:mob_app_config)
+    :code.purge(:mob_app_config)
+  end
+
   test "imported mob.local.exs add, edit and removal take effect in the same process", %{
     tmp_dir: dir
   } do

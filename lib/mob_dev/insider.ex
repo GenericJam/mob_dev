@@ -9,12 +9,17 @@ defmodule MobDev.Insider do
   agents; its CLI `insider-lab` (Hex package `insider_lab`) reaches a node by
   name with a cookie file. It accepts only nodes on this machine, so the
   targets are the project's nodes in the Mac's EPMD: iOS simulators, and
-  Android emulators and phones once `mix mob.connect` set up their tunnels.
-  A physical iPhone's node is named after the phone's IP, which insider-lab
-  refuses.
+  Android emulators and phones once `mix mob.connect --no-iex` set up their
+  tunnels. A physical iPhone's node is named after the phone's IP, which
+  insider-lab refuses.
   """
 
+  alias MobDev.Device
+
   @escript "insider-lab"
+
+  # Operations that take no target: they run in the observer alone.
+  @targetless ~w(help report reports)
 
   @typedoc "What `mix mob.insider` was asked to do."
   @type request :: %{
@@ -24,9 +29,40 @@ defmodule MobDev.Insider do
           rest: [String.t()]
         }
 
-  @doc "The name of Insider's CLI escript."
-  @spec escript() :: String.t()
-  def escript, do: @escript
+  @typedoc """
+  Where `insider-lab` is: on PATH, only in Mix's escripts directory (runnable,
+  but a pasted `insider-lab` command won't find it), or nowhere.
+  """
+  @type escript_location :: {:on_path, String.t()} | {:off_path, String.t()} | :missing
+
+  @doc """
+  Finds `insider-lab`: on PATH first, then in `escripts_dir`, where
+  `mix escript.install` puts it. `find` and `exists?` default to
+  `System.find_executable/1` and `File.regular?/1`.
+  """
+  @spec locate_escript(String.t(), (String.t() -> String.t() | nil), (String.t() -> boolean())) ::
+          escript_location()
+  def locate_escript(
+        escripts_dir,
+        find \\ &System.find_executable/1,
+        exists? \\ &File.regular?/1
+      ) do
+    installed = Path.join(escripts_dir, @escript)
+
+    cond do
+      path = find.(@escript) -> {:on_path, path}
+      exists?.(installed) -> {:off_path, installed}
+      true -> :missing
+    end
+  end
+
+  @doc """
+  True for the operations that take no target (`help`, `report`, `reports`):
+  the task passes them to `insider-lab live` as given, without looking for a
+  node or adding `--node`/`--cookie-file`.
+  """
+  @spec targetless?(String.t() | nil) :: boolean()
+  def targetless?(operation), do: operation in @targetless
 
   @doc """
   Splits the task's arguments into its own selectors and what goes to
@@ -36,18 +72,33 @@ defmodule MobDev.Insider do
   anywhere before a `--`, in both the `--opt value` and `--opt=value` forms;
   `--node` is the same option insider-lab takes, and the task passes the
   selected node on. Everything else is passed through in order, except the
-  first argument, which is the operation when it isn't an option. After `--`
-  every argument is passed through as is.
+  first argument, which is the operation. After `--` every argument is passed
+  through as is.
+
+  Arguments with no operation before them (`--timeout-ms 10000 capabilities`)
+  are an error: insider-lab's flags go after the operation.
   """
   @spec parse_args([String.t()]) :: {:ok, request()} | {:error, String.t()}
   def parse_args(args) when is_list(args) do
     with {:ok, acc} <- take_selectors(args, %{node: nil, devices: [], rest: []}) do
-      {operation, rest} = split_operation(Enum.reverse(acc.rest))
+      case Enum.reverse(acc.rest) do
+        ["-" <> _ = flag | _] ->
+          {:error,
+           "#{flag} comes before the operation. Usage: mix mob.insider " <>
+             "[--node NODE | --device PATTERN] OPERATION [insider-lab args...] " <>
+             "(see mix help mob.insider)"}
 
-      {:ok,
-       %{operation: operation, node: acc.node, devices: Enum.reverse(acc.devices), rest: rest}}
+        [operation | rest] ->
+          {:ok, request(operation, acc, rest)}
+
+        [] ->
+          {:ok, request(nil, acc, [])}
+      end
     end
   end
+
+  defp request(operation, acc, rest),
+    do: %{operation: operation, node: acc.node, devices: Enum.reverse(acc.devices), rest: rest}
 
   defp take_selectors([], acc), do: {:ok, acc}
   defp take_selectors(["--" | tail], acc), do: {:ok, %{acc | rest: Enum.reverse(tail, acc.rest)}}
@@ -76,28 +127,27 @@ defmodule MobDev.Insider do
   defp put_device(pattern, tail, acc),
     do: take_selectors(tail, %{acc | devices: [pattern | acc.devices]})
 
-  defp split_operation(["-" <> _ | _] = rest), do: {nil, rest}
-  defp split_operation([operation | rest]), do: {operation, rest}
-  defp split_operation([]), do: {nil, []}
-
   @doc """
   The project's nodes among the Mac's EPMD entries (`MobDev.Tunnel.epmd_names/0`),
   as full node names at `127.0.0.1`, sorted.
 
-  An entry is the project's when it is `<app>_ios` or `<app>_android`, or one
-  of those followed by `_<suffix>` (a simulator's UDID prefix, an Android
-  serial). Another app's node never matches, including one whose name merely
-  starts with this app's (`<app>_extra_ios`).
+  An entry is the project's when it is `<app>_ios` or `<app>_ios_<suffix>`
+  with a simulator's suffix (`Device.ios_simulator_suffix_pattern/0`), or
+  `<app>_android` or `<app>_android_<suffix>` with an Android serial's suffix
+  (lowercase letters, digits, `_`). Another app's node never matches,
+  including one whose name merely starts with this app's (`<app>_extra_ios`).
   """
   @spec app_nodes([{String.t(), pos_integer()}], atom() | String.t()) :: [String.t()]
   def app_nodes(epmd_names, app) do
-    bases = ["#{app}_ios", "#{app}_android"]
+    pattern =
+      Regex.compile!(
+        "\\A#{Regex.escape(to_string(app))}_" <>
+          "(ios(_#{Device.ios_simulator_suffix_pattern()})?|android(_[a-z0-9_]+)?)\\z"
+      )
 
     epmd_names
     |> Enum.map(fn {name, _port} -> name end)
-    |> Enum.filter(fn name ->
-      Enum.any?(bases, &(name == &1 or String.starts_with?(name, &1 <> "_")))
-    end)
+    |> Enum.filter(&Regex.match?(pattern, &1))
     |> Enum.uniq()
     |> Enum.sort()
     |> Enum.map(&(&1 <> "@127.0.0.1"))
@@ -147,20 +197,25 @@ defmodule MobDev.Insider do
     end
   end
 
-  @doc "The `insider-lab` arguments for `operation` on `node`, with `rest` after the target."
-  @spec command(String.t(), String.t(), String.t(), [String.t()]) :: [String.t()]
+  @doc """
+  The `insider-lab` arguments for `operation` on `node`, with `rest` after the
+  target. A targetless operation (`targetless?/1`) gets no target.
+  """
+  @spec command(String.t(), String.t() | nil, String.t() | nil, [String.t()]) :: [String.t()]
   def command(operation, node, cookie_file, rest) do
-    ["live", operation, "--node", node, "--cookie-file", cookie_file | rest]
+    if targetless?(operation),
+      do: ["live", operation | rest],
+      else: ["live", operation, "--node", node, "--cookie-file", cookie_file | rest]
   end
 
   @doc """
   What `mix mob.insider` prints without an operation: the `N=(...)` target
   line for each node, then the core `insider-lab live` commands on `"${N[@]}"`.
-  `escript_path` is where `insider-lab` was found, nil when it is not on PATH;
-  then the install steps follow (`escripts_dir` is Mix's escripts directory).
+  When `insider-lab` is not on PATH (`locate_escript/1`), how to put it there
+  follows (`escripts_dir` is Mix's escripts directory).
   """
-  @spec overview([String.t(), ...], String.t(), String.t() | nil, String.t()) :: String.t()
-  def overview([_ | _] = nodes, cookie_file, escript_path, escripts_dir) do
+  @spec overview([String.t(), ...], String.t(), escript_location(), String.t()) :: String.t()
+  def overview([_ | _] = nodes, cookie_file, escript, escripts_dir) do
     targets =
       Enum.map_join(nodes, "\n", fn node ->
         "    N=(--node #{shell_quote(node)} --cookie-file #{shell_quote(cookie_file)})"
@@ -174,7 +229,9 @@ defmodule MobDev.Insider do
 
     """
     Insider (https://hexdocs.pm/insider) observes the running app for you: Logger
-    warnings and errors, crashes, telemetry. Dev and test builds only.
+    events, crash and supervisor reports, telemetry, VM and process samples.
+    Dev builds deployed with `mix mob.deploy` only: `mix mob.release` builds set
+    Insider's environment to production, and Insider refuses them.
 
     Running nodes of this app:
 
@@ -194,17 +251,28 @@ defmodule MobDev.Insider do
     (--node NODE or --device PATTERN when several nodes run), e.g.
 
         mix mob.insider capabilities --load
-    """ <> install_note(escript_path, escripts_dir)
+    """ <> install_note(escript, escripts_dir)
   end
 
-  defp install_note(nil, escripts_dir), do: "\n" <> missing_escript_message(escripts_dir) <> "\n"
-  defp install_note(_path, _escripts_dir), do: ""
+  defp install_note({:on_path, _path}, _escripts_dir), do: ""
 
-  @doc "How to install `insider-lab` when it is not on PATH."
+  defp install_note({:off_path, path}, escripts_dir) do
+    """
+
+    #{path} is installed but not on PATH, so the commands above won't find it:
+
+        export PATH="#{escripts_dir}:$PATH"
+    """
+  end
+
+  defp install_note(:missing, escripts_dir),
+    do: "\n" <> missing_escript_message(escripts_dir) <> "\n"
+
+  @doc "How to install `insider-lab` when it is neither on PATH nor in `escripts_dir`."
   @spec missing_escript_message(String.t()) :: String.t()
   def missing_escript_message(escripts_dir) do
     """
-    #{@escript} is not on PATH. Install Insider's CLI and put Mix's escripts directory on PATH:
+    #{@escript} is not installed. Install Insider's CLI and put Mix's escripts directory on PATH:
 
         mix escript.install hex insider_lab
         export PATH="#{escripts_dir}:$PATH"\
@@ -214,7 +282,7 @@ defmodule MobDev.Insider do
   @doc """
   What to say when no node of `app` is in the Mac's EPMD, or none matches
   `--device`. Android nodes register there only through the tunnels
-  `mix mob.connect` sets up, and a physical iPhone's node never does.
+  `mix mob.connect --no-iex` sets up, and a physical iPhone's node never does.
   """
   @spec no_nodes_message(atom() | String.t(), [String.t()], [String.t()]) :: String.t()
   def no_nodes_message(app, nodes, devices)
@@ -224,9 +292,8 @@ defmodule MobDev.Insider do
     No running node of #{app} is registered in this Mac's EPMD (`epmd -names`).
 
       * iOS simulator: start the app (`mix mob.deploy --native --ios` the first time).
-      * Android emulator or phone: start the app, then run `mix mob.connect --no-iex`
-        (or `mix mob.connect`): its node registers here only through the adb
-        tunnels that sets up.
+      * Android emulator or phone: start the app, then run `mix mob.connect --no-iex`:
+        its node registers here only through the adb tunnels that sets up.
       * Physical iPhone: not supported. Its node is named after the phone's IP,
         and insider-lab observes only nodes on this machine.\
     """

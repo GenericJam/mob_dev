@@ -567,7 +567,10 @@ defmodule MobDev.Connector do
       [name, host] ->
         # Strip the `_<8-char>` suffix that Device.node_name appends for
         # simulators — yields the suffix-less `<app>_ios@<host>` form.
-        case Regex.run(~r/^(.+_ios)_[0-9a-f]{1,8}$/, name) do
+        case Regex.run(
+               Regex.compile!("^(.+_ios)_#{Device.ios_simulator_suffix_pattern()}$"),
+               name
+             ) do
           [_, base] -> :"#{base}@#{host}"
           _ -> nil
         end

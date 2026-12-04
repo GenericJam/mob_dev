@@ -953,15 +953,22 @@ of the operations you actually need.
 (`insider-lab`, `mix escript.install hex insider_lab`) at the project's node:
 without arguments it prints the `N=(--node ... --cookie-file ...)` line and the
 core `insider-lab live` commands; `mix mob.insider OPERATION [ARGS...]` runs
-one. Dev and test builds only: the app needs
+one (`help`, `report`, `reports` without a target). Dev builds deployed with
+`mix mob.deploy` only: the app needs
 `if config_env() == :dev, do: config(:insider, :environment, :development)`
-(Mix never runs on a device, so Insider can't tell the environment otherwise),
-and a release carries no such setting and is refused. No `:insider`
-dependency: `capabilities --load` pushes it into the node. The cookie file is
+(Mix never runs on a device, so Insider can't tell the environment otherwise).
+`mix mob.release` also runs in MIX_ENV=dev (mob_dev is `only: :dev` in
+generated apps), so that branch reaches releases too; the release paths bake
+the config with `MobDev.AppConfig`'s `release: true`, which forces
+`:insider` to `[environment: :production]` (iOS: `MobDev.Release`; Android:
+`HotPush.runtime_beam_dirs(target: :android_release)`). Keep it that way when
+touching either path: a release that opts into distribution would otherwise be
+observable on real user data. No `:insider` dependency: `capabilities --load`
+pushes it into the node. The cookie file is
 `MobDev.DistCookie.default_path(bundle_id)`. Nodes come from the Mac's EPMD
-(`Tunnel.epmd_names/0`): simulators, and Android only after `mob.connect` made
-the tunnels. insider-lab refuses non-loopback nodes (`non_loopback_host`), so a
-physical iPhone (`<app>_ios@<ip>`) can't be observed.
+(`Tunnel.epmd_names/0`): simulators, and Android only after
+`mob.connect --no-iex` made the tunnels. insider-lab refuses non-loopback nodes
+(`non_loopback_host`), so a physical iPhone (`<app>_ios@<ip>`) can't be observed.
 
 ---
 
