@@ -130,16 +130,16 @@ defmodule MobDev.HotPushTest do
   # ── push_changed/2 ───────────────────────────────────────────────────────────
 
   describe "push_changed/2" do
-    test "returns {0, []} when nothing changed since snapshot" do
+    test "returns {0, [], []} when nothing changed since snapshot" do
       snapshot = HotPush.snapshot_beams()
       # Snapshot taken, no compile ran — nothing should differ.
-      assert {0, []} = HotPush.push_changed([], snapshot)
+      assert {0, [], []} = HotPush.push_changed([], snapshot)
     end
 
     test "detects beam files not in snapshot (empty snapshot)" do
       # Empty snapshot means every runtime beam is "new".
       # push_changed only counts runtime deps — not dev-only deps like mob_dev itself.
-      {pushed, failed} = HotPush.push_changed([], %{})
+      {pushed, failed, _} = HotPush.push_changed([], %{})
       assert failed == []
       assert pushed > 0
     end
@@ -147,24 +147,25 @@ defmodule MobDev.HotPushTest do
     test "does not push files that haven't changed" do
       snapshot = HotPush.snapshot_beams()
       # Immediately re-check — mtimes are identical, so nothing should be pushed.
-      {pushed, _} = HotPush.push_changed([], snapshot)
+      {pushed, _, _} = HotPush.push_changed([], snapshot)
       assert pushed == 0
     end
 
     test "returns ok with no nodes (no RPC attempted)" do
       snapshot = HotPush.snapshot_beams()
       # Even with an empty node list, must not raise.
-      assert {_pushed, _failed} = HotPush.push_changed([], snapshot)
+      assert {_pushed, _failed, _not_reloaded} = HotPush.push_changed([], snapshot)
     end
   end
 
   # ── push_all/1 ───────────────────────────────────────────────────────────────
 
   describe "push_all/1" do
-    test "returns {count, []} with no nodes" do
-      {pushed, failed} = HotPush.push_all([])
+    test "returns {count, [], []} with no nodes" do
+      {pushed, failed, not_reloaded} = HotPush.push_all([])
       assert is_integer(pushed)
       assert failed == []
+      assert not_reloaded == []
     end
 
     test "push count is less than total beam files in _build" do
@@ -179,7 +180,7 @@ defmodule MobDev.HotPushTest do
         |> Enum.flat_map(&File.ls!/1)
         |> Enum.count(&String.ends_with?(&1, ".beam"))
 
-      {pushed, _} = HotPush.push_all([])
+      {pushed, _, _} = HotPush.push_all([])
       assert pushed > 0
       assert pushed < total_beams
     end
@@ -419,5 +420,163 @@ defmodule MobDev.HotPushTest do
       assert HotPush.unclaimed_nodes(cached, [held, free], %{leases | session: "Other"}) ==
                cached
     end
+  end
+end
+
+defmodule MobDev.HotPushNifTest do
+  # Starts this VM's distribution and a real peer node standing in for the app.
+  use ExUnit.Case, async: false
+
+  alias MobDev.HotPush
+
+  # A plugin NIF stub's shape: on_load tolerates a failed load_nif, so a
+  # reload with the library already loaded would become current with every
+  # NIF function raising nif_not_loaded (MOB-448). The peer has no library,
+  # so here every load "fails" the same tolerated way; what the tests check is
+  # which version the app ends up running.
+  @nif_mod :mob448_fake_nif
+  @plain_mod :mob448_plain
+
+  setup_all do
+    System.cmd("epmd", ["-daemon"], stderr_to_stdout: true)
+    was_alive = Node.alive?()
+
+    unless was_alive do
+      {:ok, _} =
+        Node.start(
+          :"hot_push_nif_test_#{System.unique_integer([:positive])}@127.0.0.1",
+          :longnames
+        )
+    end
+
+    on_exit(fn -> unless was_alive, do: Node.stop() end)
+  end
+
+  setup do
+    {:ok, peer, node} =
+      :peer.start(%{
+        name: :"hp_peer_#{System.unique_integer([:positive])}",
+        host: ~c"127.0.0.1",
+        longnames: true,
+        connection: :standard_io,
+        args: [~c"-setcookie", Atom.to_charlist(Node.get_cookie())]
+      })
+
+    dir = Path.join(System.tmp_dir!(), "mob448_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+
+    on_exit(fn ->
+      :peer.stop(peer)
+      File.rm_rf!(dir)
+    end)
+
+    %{node: node, dir: dir}
+  end
+
+  defp nif_source(version) do
+    """
+    -module(#{@nif_mod}).
+    -export([version/0, ping/0]).
+    -on_load(init/0).
+    init() ->
+        case erlang:load_nif("/nonexistent/#{@nif_mod}", 0) of
+            ok -> ok;
+            {error, _} -> ok
+        end.
+    version() -> #{version}.
+    ping() -> erlang:nif_error(nif_not_loaded).
+    """
+  end
+
+  defp plain_source(version) do
+    """
+    -module(#{@plain_mod}).
+    -export([version/0]).
+    version() -> #{version}.
+    """
+  end
+
+  defp compile!(source) do
+    {:ok, tokens, _} = source |> String.to_charlist() |> :erl_scan.string()
+
+    forms =
+      tokens
+      |> Enum.chunk_while(
+        [],
+        fn
+          {:dot, _} = dot, acc -> {:cont, Enum.reverse([dot | acc]), []}
+          tok, acc -> {:cont, [tok | acc]}
+        end,
+        fn [] -> {:cont, []} end
+      )
+      |> Enum.map(fn form_tokens ->
+        {:ok, form} = :erl_parse.parse_form(form_tokens)
+        form
+      end)
+
+    {:ok, _module, binary} = :compile.forms(forms, [:binary, :return_errors])
+    binary
+  end
+
+  # Writes the BEAM where push_beams/2 reads it (the file name is the module).
+  defp beam_file!(dir, module, binary) do
+    path = Path.join(dir, "#{module}.beam")
+    File.write!(path, binary)
+    path
+  end
+
+  defp load_on_peer!(node, module, binary) do
+    {:module, ^module} = :rpc.call(node, :code, :load_binary, [module, ~c"boot", binary])
+  end
+
+  test "loads_nif?/1 is true only for a BEAM that calls erlang:load_nif/2" do
+    assert HotPush.loads_nif?(compile!(nif_source(1)))
+    refute HotPush.loads_nif?(compile!(plain_source(1)))
+    refute HotPush.loads_nif?("not a beam")
+  end
+
+  test "a changed NIF module is not reloaded and is reported; the app keeps the old one",
+       %{node: node, dir: dir} do
+    load_on_peer!(node, @nif_mod, compile!(nif_source(1)))
+    path = beam_file!(dir, @nif_mod, compile!(nif_source(2)))
+
+    assert HotPush.push_beams([node], [path]) == {0, [], [@nif_mod]}
+    assert :rpc.call(node, @nif_mod, :version, []) == 1
+    refute :rpc.call(node, :erlang, :check_old_code, [@nif_mod])
+  end
+
+  test "an unchanged NIF module is left alone without a report", %{node: node, dir: dir} do
+    binary = compile!(nif_source(1))
+    load_on_peer!(node, @nif_mod, binary)
+    path = beam_file!(dir, @nif_mod, binary)
+
+    assert HotPush.push_beams([node], [path]) == {0, [], []}
+    # Not loaded again: a reload would have made the boot version old code.
+    refute :rpc.call(node, :erlang, :check_old_code, [@nif_mod])
+  end
+
+  test "a NIF module the app hasn't loaded yet is loaded", %{node: node, dir: dir} do
+    path = beam_file!(dir, @nif_mod, compile!(nif_source(2)))
+
+    assert HotPush.push_beams([node], [path]) == {1, [], []}
+    assert :rpc.call(node, @nif_mod, :version, []) == 2
+  end
+
+  test "a module without a NIF still hot-loads", %{node: node, dir: dir} do
+    load_on_peer!(node, @plain_mod, compile!(plain_source(1)))
+    nif_path = beam_file!(dir, @nif_mod, compile!(nif_source(1)))
+    load_on_peer!(node, @nif_mod, compile!(nif_source(1)))
+    plain_path = beam_file!(dir, @plain_mod, compile!(plain_source(2)))
+
+    assert HotPush.push_beams([node], [nif_path, plain_path]) == {1, [], []}
+    assert :rpc.call(node, @plain_mod, :version, []) == 2
+  end
+
+  test "not_reloaded_warning/2 names the modules and the remedy" do
+    line = HotPush.not_reloaded_warning([@nif_mod, MobAudioCapture.Nif], "Restart it.")
+
+    assert line =~ ":mob448_fake_nif, MobAudioCapture.Nif"
+    assert String.ends_with?(line, "Restart it.")
+    assert HotPush.not_reloaded_warning([@nif_mod]) =~ "mix mob.connect"
   end
 end

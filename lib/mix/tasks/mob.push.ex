@@ -76,12 +76,12 @@ defmodule Mix.Tasks.Mob.Push do
 
       IO.puts("#{IO.ANSI.cyan()}Pushing modules...#{IO.ANSI.reset()}")
 
-      {pushed, failed} =
+      {pushed, failed, not_reloaded} =
         if push_all,
           do: MobDev.HotPush.push_all(nodes),
           else: MobDev.HotPush.push_changed(nodes, snapshot)
 
-      if pushed == 0 and failed == [] do
+      if pushed == 0 and failed == [] and not_reloaded == [] do
         IO.puts("  #{IO.ANSI.yellow()}Nothing changed.#{IO.ANSI.reset()}")
       else
         if pushed > 0 do
@@ -91,6 +91,13 @@ defmodule Mix.Tasks.Mob.Push do
         Enum.each(failed, fn {mod, reason} ->
           IO.puts("  #{IO.ANSI.red()}✗ #{mod}: #{inspect(reason)}#{IO.ANSI.reset()}")
         end)
+
+        if not_reloaded != [] do
+          IO.puts(
+            "  #{IO.ANSI.yellow()}#{MobDev.HotPush.not_reloaded_warning(not_reloaded)}" <>
+              IO.ANSI.reset()
+          )
+        end
       end
     end
   end

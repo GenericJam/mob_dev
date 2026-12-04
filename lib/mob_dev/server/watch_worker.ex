@@ -9,7 +9,7 @@ defmodule MobDev.Server.WatchWorker do
 
   Events broadcast to the `"watch"` PubSub topic:
     {:watch_status,  :watching | :idle}
-    {:watch_push,    %{pushed: n, failed: [...], nodes: [...], files: [...]}}
+    {:watch_push,    %{pushed: n, failed: [...], not_reloaded: [...], nodes: [...], files: [...]}}
   """
 
   use GenServer
@@ -101,19 +101,24 @@ defmodule MobDev.Server.WatchWorker do
         else
           snapshot = HotPush.snapshot_beams()
           compile()
-          {pushed, failed} = HotPush.push_changed(nodes, snapshot)
+          {pushed, failed, not_reloaded} = HotPush.push_changed(nodes, snapshot)
 
           push_info = %{
             pushed: pushed,
             failed: failed,
+            not_reloaded: not_reloaded,
             nodes: nodes,
             files: Enum.map(changed, &Path.relative_to_cwd/1),
             at: DateTime.utc_now()
           }
 
-          if pushed > 0 or failed != [] do
+          if pushed > 0 or failed != [] or not_reloaded != [] do
             broadcast({:watch_push, push_info})
             Logger.info("WatchWorker: pushed #{pushed} module(s) to #{length(nodes)} node(s)")
+          end
+
+          if not_reloaded != [] do
+            Logger.warning("WatchWorker: " <> HotPush.not_reloaded_warning(not_reloaded))
           end
 
           %{state | sources: current2, nodes: nodes, last_push: push_info}

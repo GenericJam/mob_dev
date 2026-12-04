@@ -1868,17 +1868,41 @@ defmodule MobDev.Deployer do
   # This is why `mix mob.deploy` appeared to do nothing before this fix — the
   # code WAS pushed correctly, the screen just had no trigger to repaint.
   defp push_via_dist(node, device, beam_dirs, platform_opts) do
-    {_pushed, failed} = HotPush.push_all([node])
+    {_pushed, failed, not_reloaded} = HotPush.push_all([node])
 
     if failed == [] do
       # Best-effort: ignored if no screen is currently registered (nav edge
       # cases, app in background, etc.).
       :rpc.call(node, :erlang, :send, [:mob_screen, :__mob_hot_reload__])
-      persist_after_dist(device, beam_dirs, platform_opts)
+      result = persist_after_dist(device, beam_dirs, platform_opts)
+      warn_not_reloaded(device, not_reloaded)
+      result
     else
       mods = Enum.map_join(failed, ", ", fn {mod, _} -> inspect(mod) end)
       {:error, "dist push failed for: #{mods}"}
     end
+  end
+
+  # Changed NIF modules HotPush left alone (MOB-448): the running app keeps the
+  # old version, so say how to get the new one running.
+  defp warn_not_reloaded(_device, []), do: :ok
+
+  defp warn_not_reloaded(device, modules) do
+    IO.puts(
+      "\n    #{color(:yellow)}#{HotPush.not_reloaded_warning(modules, not_reloaded_remedy(device))}" <>
+        color(:reset)
+    )
+  end
+
+  @doc false
+  # The dist path writes the BEAMs to every persistable device, so a restart
+  # runs them; a physical iPhone gets them only from a native deploy.
+  @spec not_reloaded_remedy(Device.t()) :: String.t()
+  def not_reloaded_remedy(device) do
+    if persistable?(device),
+      do:
+        "The new BEAMs are on the device; restart the app to run them (`mix mob.connect` restarts it).",
+      else: "Run `mix mob.deploy --native` to install and run them."
   end
 
   # The hot load is the latency win; the file write is what makes it survive.

@@ -24,6 +24,27 @@
   once a night (MOB-506). It now repeats the lookup every 500 ms, for up to
   10 s, until an answer has the link-local address.
 
+- **A hot-load deploy no longer breaks plugin NIFs.** `mix mob.deploy`
+  (over dist), `mix mob.push` and `mix mob.watch` reloaded every pushed
+  module, NIF modules included. Reloading runs the module's `on_load` again,
+  and `erlang:load_nif/2` fails for a statically linked NIF that is already
+  loaded; a plugin stub that tolerates that failure became current anyway,
+  so every NIF function raised `:nif_not_loaded` until the app restarted, with
+  no warning. A module that calls `erlang:load_nif/2` is now hot-loaded only
+  when the app doesn't have it loaded yet. If the app has the same code it's
+  left alone. If the code changed, it isn't loaded and the push prints which
+  modules need a restart and how to get one (`mix mob.deploy` has already
+  written them to the device, so restarting the app runs them). The app is
+  never restarted for you, since that would throw away the state a hot load
+  keeps.
+
+### Changed
+
+- `MobDev.HotPush.push_all/1` and `push_changed/2` return
+  `{pushed, failed, not_reloaded}`; the third element lists the changed NIF
+  modules that need a restart. `MobDev.HotPush.not_reloaded_warning/2` formats
+  the message.
+
 ## [0.7.39] - 2026-12-04
 
 ### Fixed

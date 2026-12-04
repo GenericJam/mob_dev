@@ -5,9 +5,29 @@ defmodule MobDev.HotPush do
   Unlike `MobDev.Deployer`, this does NOT restart apps — modules are loaded
   into the running BEAM in place, just like `nl/1` in IEx.
 
+  NIF modules are the exception (MOB-448). A module that calls
+  `erlang:load_nif/2` is loaded only when the app doesn't have it loaded yet.
+  If the app runs the same code it's skipped. If the code changed, it's
+  skipped and reported in the `not_reloaded` list, because the app has to
+  restart to run it. Reloading such a module runs its `on_load` again, and
+  `load_nif` fails for a library that's already loaded and has no `upgrade`
+  callback (every statically linked plugin NIF). A stub whose `on_load`
+  tolerates that failure becomes current anyway, so every NIF function raises
+  `:nif_not_loaded` until the app restarts.
+
   Requires apps to already be running (start with `mix mob.connect` or
   `mix mob.deploy` first).
   """
+
+  @typedoc """
+  `{pushed, failed, not_reloaded}`: how many modules were loaded, the
+  `{module, reason}` pairs that failed, and the changed modules that weren't
+  loaded because the app has to restart to run them (see the moduledoc).
+  """
+  @type push_result :: {non_neg_integer(), [{module(), term()}], [module()]}
+
+  @hot_load_only_remedy "Run `mix mob.deploy` to write them to the device, then " <>
+                          "restart the app (`mix mob.connect` restarts it)."
 
   alias MobDev.{Device, DeviceLeases, DistCookie, Tunnel}
   alias MobDev.Discovery.{Android, IOS}
@@ -88,9 +108,9 @@ defmodule MobDev.HotPush do
   This prevents dev tooling (mob_dev, Bandit, Phoenix, etc.) from being pushed
   to the device when using `path:` deps during local framework development.
 
-  Returns `{pushed_count, failed_list}`.
+  Returns `t:push_result/0`.
   """
-  @spec push_all([node()]) :: {non_neg_integer(), list()}
+  @spec push_all([node()]) :: push_result()
   def push_all(nodes) do
     beams = runtime_beam_paths()
     push_beams(nodes, beams)
@@ -117,9 +137,9 @@ defmodule MobDev.HotPush do
 
   @doc """
   Pushes BEAM files that changed since `snapshot` (from `snapshot_beams/0`).
-  Returns `{pushed_count, failed_list}` — pushed_count is 0 if nothing changed.
+  Returns `t:push_result/0`; the pushed count is 0 if nothing changed.
   """
-  @spec push_changed([node()], %{String.t() => non_neg_integer()}) :: {non_neg_integer(), list()}
+  @spec push_changed([node()], %{String.t() => non_neg_integer()}) :: push_result()
   def push_changed(nodes, snapshot) do
     beams =
       runtime_beam_paths()
@@ -590,11 +610,40 @@ defmodule MobDev.HotPush do
     if dev_only or not runtime, do: [], else: [to_string(app)]
   end
 
+  @doc """
+  The line to print for `t:push_result/0`'s `not_reloaded` modules: what wasn't
+  loaded, why, and `remedy` (how the user gets the new code running). The
+  default remedy suits callers that only hot-load (`mix mob.push`,
+  `mix mob.watch`); `MobDev.Deployer` also writes the BEAMs to the device and
+  passes its own.
+  """
+  @spec not_reloaded_warning([module(), ...], String.t()) :: String.t()
+  def not_reloaded_warning(modules, remedy \\ @hot_load_only_remedy) do
+    "Not hot-loaded: #{Enum.map_join(modules, ", ", &inspect/1)}. A NIF module " <>
+      "(or one whose on_load refused the reload) can't be replaced in a running app; " <>
+      "the app keeps running the old version. " <> remedy
+  end
+
+  @doc false
+  # Whether the BEAM calls erlang:load_nif/2 (on_load or not): that is what
+  # makes reloading it into a running app unsafe. Read from the imports chunk,
+  # ~50 ms for 1,500 BEAMs. A binary beam_lib can't parse is pushed as before.
+  @spec loads_nif?(binary()) :: boolean()
+  def loads_nif?(binary) do
+    case :beam_lib.chunks(binary, [:imports]) do
+      {:ok, {_module, [imports: imports]}} -> {:erlang, :load_nif, 2} in imports
+      {:error, :beam_lib, _reason} -> false
+    end
+  end
+
   # ── Private ─────────────────────────────────────────────────────────────────
 
-  defp push_beams(_nodes, []), do: {0, []}
+  @doc false
+  # Public for the peer-node tests, which push hand-built BEAMs.
+  @spec push_beams([node()], [Path.t()]) :: push_result()
+  def push_beams(_nodes, []), do: {0, [], []}
 
-  defp push_beams(nodes, beam_files) do
+  def push_beams(nodes, beam_files) do
     results =
       Enum.map(beam_files, fn path ->
         module = beam_path_to_module(path)
@@ -607,24 +656,62 @@ defmodule MobDev.HotPush do
 
     pushed = Enum.count(results, &match?(:ok, &1))
     failed = for {:error, pair} <- results, do: pair
-    {pushed, failed}
+    not_reloaded = for {:not_reloaded, module} <- results, do: module
+    {pushed, failed, not_reloaded}
   end
 
   defp load_on_nodes(nodes, module, path, binary) do
     fname = String.to_charlist(path)
+    nif? = loads_nif?(binary)
+    outcomes = Enum.map(nodes, &{&1, load_on_node(&1, module, fname, binary, nif?)})
+    errors = for {node, {:error, reason}} <- outcomes, do: {node, reason}
 
-    errors =
-      Enum.flat_map(nodes, fn node ->
-        case :rpc.call(node, :code, :load_binary, [module, fname, binary]) do
-          {:module, ^module} -> []
-          # NIF modules already loaded — safe to ignore
-          {:error, :on_load_failure} -> []
-          {:badrpc, reason} -> [{node, reason}]
-          {:error, reason} -> [{node, reason}]
-        end
-      end)
+    cond do
+      errors != [] -> {:error, {module, errors}}
+      Enum.any?(outcomes, &match?({_, :not_reloaded}, &1)) -> {:not_reloaded, module}
+      outcomes != [] and Enum.all?(outcomes, &match?({_, :unchanged}, &1)) -> :unchanged
+      true -> :ok
+    end
+  end
 
-    if errors == [], do: :ok, else: {:error, {module, errors}}
+  defp load_on_node(node, module, fname, binary, false = _nif?),
+    do: load_binary(node, module, fname, binary)
+
+  # A NIF module loads only where the app doesn't have it yet: there its
+  # on_load runs the first load_nif, as at boot. Where the app runs the same
+  # code there is nothing to do; where it runs other code, only a restart can
+  # swap it (moduledoc).
+  defp load_on_node(node, module, fname, binary, true = _nif?) do
+    case loaded_md5(node, module) do
+      :not_loaded -> load_binary(node, module, fname, binary)
+      {:loaded, md5} -> if md5 == beam_md5(binary), do: :unchanged, else: :not_reloaded
+      {:error, _} = error -> error
+    end
+  end
+
+  defp beam_md5(binary) do
+    {:ok, {_module, md5}} = :beam_lib.md5(binary)
+    md5
+  end
+
+  defp load_binary(node, module, fname, binary) do
+    case :rpc.call(node, :code, :load_binary, [module, fname, binary]) do
+      {:module, ^module} -> :loaded
+      # The new code was discarded and the old version is still current.
+      {:error, :on_load_failure} -> :not_reloaded
+      {:badrpc, reason} -> {:error, reason}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp loaded_md5(node, module) do
+    with {:file, _} <- :rpc.call(node, :code, :is_loaded, [module]),
+         md5 when is_binary(md5) <- :rpc.call(node, module, :module_info, [:md5]) do
+      {:loaded, md5}
+    else
+      false -> :not_loaded
+      {:badrpc, reason} -> {:error, reason}
+    end
   end
 
   defp beam_path_to_module(path) do
