@@ -14,6 +14,17 @@
   `orientations` it must agree, and the build refuses a mismatch.
   (`MobDev.AppOrientation`)
 
+### Changed
+
+- **A new plugin's release workflow no longer tags or creates a GitHub
+  Release without its secrets.** `mix mob.new_plugin`'s
+  `.github/workflows/release.yml` used to tag the `mix.exs` version and
+  create the Release on every push that touched `mix.exs`, even with no
+  `HEX_API_KEY` or `MOB_PLUGIN_SIGN_KEY`, so a later publish came from a
+  different commit than the tag. Both steps now run only when both secrets
+  are set, and the workflow says so in a notice otherwise. Existing plugins
+  can copy the two `if:` lines.
+
 ## [0.7.36] - 2026-12-02
 
 ### Added
