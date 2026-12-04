@@ -18,7 +18,8 @@
   builds now sign with a copy that adds `application-identifier`,
   `com.apple.developer.team-identifier` and `get-task-allow` when the file
   leaves them out; keys the file sets are kept, and the file itself is not
-  changed. (MOB-612)
+  changed. A device build also warns when the file's `aps-environment` is not
+  the one the provisioning profile grants. (MOB-612)
 
 ## [0.7.37] - 2026-12-04
 

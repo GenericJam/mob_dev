@@ -6561,7 +6561,10 @@ defmodule MobDev.NativeBuild do
         # get-task-allow whatever else the project declares; the file
         # `mix mob.enable notifications` writes holds only aps-environment
         # (MOB-612). Sign with a copy that adds the missing ones.
-        case device_entitlements_plist(File.read!(project_entitlements), team_id, bundle_id) do
+        project_xml = File.read!(project_entitlements)
+        warn_aps_environment_mismatch(project_entitlements, project_xml, app_path)
+
+        case device_entitlements_plist(project_xml, team_id, bundle_id) do
           {:ok, xml, added} ->
             if added != [],
               do: IO.puts("  #{project_entitlements} + #{Enum.join(added, ", ")}")
@@ -6571,8 +6574,8 @@ defmodule MobDev.NativeBuild do
 
           :error ->
             IO.puts(
-              "  #{IO.ANSI.yellow()}⚠  #{project_entitlements} is not an XML plist; " <>
-                "signing with it as is#{IO.ANSI.reset()}"
+              "  #{IO.ANSI.yellow()}⚠  Couldn't add signing keys to #{project_entitlements}; " <>
+                "signing with it as is (install may fail)#{IO.ANSI.reset()}"
             )
 
             project_entitlements
@@ -6585,6 +6588,30 @@ defmodule MobDev.NativeBuild do
         aps_env = read_aps_environment(Path.join(app_path, "embedded.mobileprovision"))
         File.write!(path, fallback_entitlements_plist(team_id, bundle_id, aps_env))
         path
+    end
+  end
+
+  # The project's aps-environment wins, but a value the dev profile does not
+  # grant (e.g. `production`) makes the install or APNs registration fail.
+  defp warn_aps_environment_mismatch(project_entitlements, project_xml, app_path) do
+    case Regex.run(
+           ~r{<key>\s*aps-environment\s*</key>\s*<string>\s*([^<\s]+)\s*</string>},
+           project_xml
+         ) do
+      [_, project_aps] ->
+        profile_aps = read_aps_environment(Path.join(app_path, "embedded.mobileprovision"))
+
+        if profile_aps != project_aps do
+          IO.puts(
+            "  #{IO.ANSI.yellow()}⚠  #{project_entitlements} sets aps-environment " <>
+              "#{project_aps} but the provisioning profile grants " <>
+              "#{profile_aps || "none"}: install or push may fail. " <>
+              "Use #{profile_aps || "development"} or re-run mix mob.provision.#{IO.ANSI.reset()}"
+          )
+        end
+
+      nil ->
+        :ok
     end
   end
 
@@ -7234,10 +7261,12 @@ defmodule MobDev.NativeBuild do
   Adds the keys a dev device build must be signed with to a project's
   `ios/*.entitlements` XML: `application-identifier` (`TEAM.BUNDLE`),
   `com.apple.developer.team-identifier` and `get-task-allow`. Keys the
-  project already sets are kept as they are.
+  project already sets are kept as they are. A key counts as set when its
+  `<key>` appears anywhere in the text (Xcode never nests these).
 
   Returns `{:ok, xml, added_keys}`, or `:error` when a key is missing and the
-  text is not an XML plist whose root is a dict (e.g. a binary plist).
+  text does not end with the root dict's `</dict></plist>` (e.g. a binary
+  plist, or a trailing comment).
   """
   @spec device_entitlements_plist(String.t(), String.t(), String.t()) ::
           {:ok, String.t(), [String.t()]} | :error

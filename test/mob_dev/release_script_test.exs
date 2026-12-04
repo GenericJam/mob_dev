@@ -191,7 +191,7 @@ defmodule MobDev.ReleaseScriptTest do
         Path.join(System.tmp_dir!(), "mob_612_#{System.unique_integer([:positive])}.entitlements")
 
       try do
-        {_, 0} =
+        {out, status} =
           System.cmd("bash", ["-ec", Release.release_entitlements_sh()],
             env: [
               {"TEAM_ID", "Q89CW299G8"},
@@ -201,6 +201,8 @@ defmodule MobDev.ReleaseScriptTest do
             ],
             stderr_to_stdout: true
           )
+
+        assert status == 0, out
 
         File.read!(file)
       after

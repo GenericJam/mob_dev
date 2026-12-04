@@ -1341,6 +1341,10 @@ defmodule MobDev.Release do
           APS_ENV=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:aps-environment" "$PROFILE_PLIST" 2>/dev/null || true)
       fi
       rm -f "$PROFILE_PLIST"
+      case "$APS_ENV" in
+          production|development) ;;
+          *) APS_ENV="" ;;
+      esac
       if [ -n "$APS_ENV" ]; then
           echo "  aps-environment: $APS_ENV (granted by the App Store profile)"
       elif grep -qs "aps-environment" ios/*.entitlements; then
