@@ -164,7 +164,15 @@ defmodule MobDev.Discovery.IOS do
   works where ARP can't be read: on macOS 27 `arp` spawned from the BEAM
   sees an empty table (MOB-428).
 
-  The lookups share one deadline (`:timeout_ms`, 3 s); `:devices` (decoded
+  An answer without the link-local address is not final: the lookups repeat
+  every `:retry_ms` (500 ms) until one has it or the deadline passes. A
+  phone's mDNS answers arrive per interface, and one lookup can come back
+  with only the WiFi address, or nothing yet; the `deploy:ios_device` lane
+  failed about one cell in a hundred on a single lookup (`no USB link-local
+  IP`) while the cells before and after it on the same cable passed
+  (MOB-506).
+
+  The lookups share one deadline (`:timeout_ms`, 10 s); `:devices` (decoded
   devicectl devices) and `:resolve` (name → IPv4 strings) replace the real
   calls in tests.
   """
@@ -172,14 +180,33 @@ defmodule MobDev.Discovery.IOS do
   def usb_link_local_ip(udid, opts \\ []) do
     devices = Keyword.get_lazy(opts, :devices, &devicectl_devices/0)
     resolve = Keyword.get(opts, :resolve, &resolve_hostname_to_ipv4/1)
-    names = usb_mdns_names(devices, udid)
+    retry_ms = Keyword.get(opts, :retry_ms, 500)
 
-    task = Task.async(fn -> Enum.find_value(names, &link_local_ipv4(resolve.(&1))) end)
+    case usb_mdns_names(devices, udid) do
+      [] ->
+        nil
 
-    case Task.yield(task, Keyword.get(opts, :timeout_ms, 3_000)) ||
-           Task.shutdown(task, :brutal_kill) do
-      {:ok, ip} -> ip
-      _ -> nil
+      names ->
+        task = Task.async(fn -> poll_link_local(names, resolve, retry_ms) end)
+
+        case Task.yield(task, Keyword.get(opts, :timeout_ms, 10_000)) ||
+               Task.shutdown(task, :brutal_kill) do
+          {:ok, ip} -> ip
+          _ -> nil
+        end
+    end
+  end
+
+  # Runs until a lookup has the link-local address; the caller's deadline
+  # stops it otherwise.
+  defp poll_link_local(names, resolve, retry_ms) do
+    case Enum.find_value(names, &link_local_ipv4(resolve.(&1))) do
+      nil ->
+        Process.sleep(retry_ms)
+        poll_link_local(names, resolve, retry_ms)
+
+      ip ->
+        ip
     end
   end
 
