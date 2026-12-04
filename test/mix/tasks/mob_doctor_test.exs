@@ -348,6 +348,54 @@ defmodule Mix.Tasks.Mob.DoctorTest do
     end
   end
 
+  describe "__gpu_view_on_surface_view__/1 (MOB-559 gpu_view surface)" do
+    test "flags a gpu_view rendered through a GLSurfaceView" do
+      pre_fix = """
+      @Composable
+      private fun MobGpuView(node: MobNode, modifier: Modifier) {
+          AndroidView(factory = { ctx -> MobGpuSurfaceView(ctx) { _ -> } })
+      }
+
+      private class MobGpuSurfaceView(
+          context: android.content.Context,
+          onCompileError: (String?) -> Unit = {}
+      ) : GLSurfaceView(context) {
+      }
+      """
+
+      assert Mix.Tasks.Mob.Doctor.__gpu_view_on_surface_view__(pre_fix)
+    end
+
+    test "does not flag the TextureView port, whose comments still name GLSurfaceView" do
+      # The fixed template explains why it isn't a GLSurfaceView. A kernel
+      # matching the bare word would report the port as broken forever.
+      fixed = """
+      // (see MobGpuTextureView for why not a GLSurfaceView).
+      @Composable
+      private fun MobGpuView(node: MobNode, modifier: Modifier) {
+          AndroidView(factory = { ctx -> MobGpuTextureView(ctx) { _ -> } })
+      }
+
+      // GpuView draws into a TextureView, not a GLSurfaceView (MOB-559).
+      private class MobGpuTextureView(
+          context: android.content.Context,
+          private val onCompileError: (String?) -> Unit = {}
+      ) : TextureView(context), TextureView.SurfaceTextureListener {
+      }
+      """
+
+      refute Mix.Tasks.Mob.Doctor.__gpu_view_on_surface_view__(fixed)
+    end
+
+    test "does not flag an app generated before Mob.UI.gpu_view existed" do
+      no_gpu_view = """
+      private class SomeOtherGl(context: Context) : GLSurfaceView(context)
+      """
+
+      refute Mix.Tasks.Mob.Doctor.__gpu_view_on_surface_view__(no_gpu_view)
+    end
+  end
+
   describe "__otp_dir_check__/2 (MOB-553)" do
     @tag :tmp_dir
     test "an OTP cache not extracted from the pinned tarball warns", %{tmp_dir: tmp} do

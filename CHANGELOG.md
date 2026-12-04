@@ -26,6 +26,15 @@
   a native build with an unknown value stops and names the plugin
   (GenericJam/mob_dev#145).
 
+- **`mix mob.doctor` flags a gpu_view rendered through a GLSurfaceView
+  (MOB-559).** Apps generated before mob_new's MOB-559 fix draw
+  `Mob.UI.gpu_view` with a GLSurfaceView, which on Android 10 and 11 can
+  wipe everything the screen drew before the view, leaving the window black
+  around the GL rectangle. `MobBridge.kt` is app-owned, so the fix doesn't
+  reach existing apps on its own; doctor now warns and says what to port
+  from a newly generated project (the TextureView-based
+  `MobGpuTextureView`).
+
 ### Fixed
 
 - **A wired iPhone's node is found when its first mDNS answer lacks the USB
