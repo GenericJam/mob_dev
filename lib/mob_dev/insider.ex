@@ -18,8 +18,8 @@ defmodule MobDev.Insider do
 
   @escript "insider-lab"
 
-  # Operations that take no target: they run in the observer alone.
-  @targetless ~w(help report reports)
+  # Operations that never take a target: they run in the observer alone.
+  @targetless ~w(help report)
 
   @typedoc "What `mix mob.insider` was asked to do."
   @type request :: %{
@@ -57,12 +57,19 @@ defmodule MobDev.Insider do
   end
 
   @doc """
-  True for the operations that take no target (`help`, `report`, `reports`):
-  the task passes them to `insider-lab live` as given, without looking for a
-  node or adding `--node`/`--cookie-file`.
+  Whether the request runs on a node. `help` and `report` never do; `reports`
+  does only when `--node` or `--device` names one (insider-lab then also copies
+  that node's report queue); every other operation does. Without a target the
+  task passes the operation to `insider-lab live` as given, without looking for
+  a node or adding `--node`/`--cookie-file`.
   """
-  @spec targetless?(String.t() | nil) :: boolean()
-  def targetless?(operation), do: operation in @targetless
+  @spec targets_node?(request()) :: boolean()
+  def targets_node?(%{operation: operation}) when operation in @targetless, do: false
+
+  def targets_node?(%{operation: "reports"} = request),
+    do: request.node != nil or request.devices != []
+
+  def targets_node?(_request), do: true
 
   @doc """
   Splits the task's arguments into its own selectors and what goes to
@@ -199,14 +206,13 @@ defmodule MobDev.Insider do
 
   @doc """
   The `insider-lab` arguments for `operation` on `node`, with `rest` after the
-  target. A targetless operation (`targetless?/1`) gets no target.
+  target. Without a node (`targets_node?/1` false) there is no target.
   """
   @spec command(String.t(), String.t() | nil, String.t() | nil, [String.t()]) :: [String.t()]
-  def command(operation, node, cookie_file, rest) do
-    if targetless?(operation),
-      do: ["live", operation | rest],
-      else: ["live", operation, "--node", node, "--cookie-file", cookie_file | rest]
-  end
+  def command(operation, nil, _cookie_file, rest), do: ["live", operation | rest]
+
+  def command(operation, node, cookie_file, rest),
+    do: ["live", operation, "--node", node, "--cookie-file", cookie_file | rest]
 
   @doc """
   What `mix mob.insider` prints without an operation: the `N=(...)` target
@@ -280,14 +286,35 @@ defmodule MobDev.Insider do
   end
 
   @doc """
+  The EPMD names that start with `<app>_` but aren't the project's nodes by
+  `app_nodes/2`'s rule, as full node names: most likely the app deployed with
+  a custom suffix (`mix mob.deploy --node-suffix`). Shown when no node is found,
+  for `--node`.
+  """
+  @spec near_misses([{String.t(), pos_integer()}], atom() | String.t()) :: [String.t()]
+  def near_misses(epmd_names, app) do
+    matched = app_nodes(epmd_names, app)
+
+    epmd_names
+    |> Enum.map(fn {name, _port} -> name <> "@127.0.0.1" end)
+    |> Enum.filter(&String.starts_with?(&1, "#{app}_"))
+    |> Enum.reject(&(&1 in matched))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  @doc """
   What to say when no node of `app` is in the Mac's EPMD, or none matches
   `--device`. Android nodes register there only through the tunnels
   `mix mob.connect --no-iex` sets up, and a physical iPhone's node never does.
+  A node with a custom suffix isn't recognised: `near` (`near_misses/2`) lists
+  the candidates, to pass as `--node`.
   """
-  @spec no_nodes_message(atom() | String.t(), [String.t()], [String.t()]) :: String.t()
-  def no_nodes_message(app, nodes, devices)
+  @spec no_nodes_message(atom() | String.t(), [String.t()], [String.t()], [String.t()]) ::
+          String.t()
+  def no_nodes_message(app, nodes, devices, near)
 
-  def no_nodes_message(app, [], _devices) do
+  def no_nodes_message(app, [], _devices, near) do
     """
     No running node of #{app} is registered in this Mac's EPMD (`epmd -names`).
 
@@ -295,13 +322,21 @@ defmodule MobDev.Insider do
       * Android emulator or phone: start the app, then run `mix mob.connect --no-iex`:
         its node registers here only through the adb tunnels that sets up.
       * Physical iPhone: not supported. Its node is named after the phone's IP,
-        and insider-lab observes only nodes on this machine.\
-    """
+        and insider-lab observes only nodes on this machine.
+      * Deployed with a custom node suffix (`mix mob.deploy --node-suffix`)? Such a
+        node isn't recognised: pass it as --node NAME@127.0.0.1.\
+    """ <> near_note(near)
   end
 
-  def no_nodes_message(_app, nodes, devices) do
+  def no_nodes_message(_app, nodes, devices, _near) do
     "No running node matches --device #{Enum.join(devices, ", ")}. Running nodes:\n" <>
       node_list(nodes)
+  end
+
+  defp near_note([]), do: ""
+
+  defp near_note(near) do
+    "\n\nRegistered names that start with the app's (pass one as --node):\n" <> node_list(near)
   end
 
   @doc "What to say when several nodes run and none was chosen."

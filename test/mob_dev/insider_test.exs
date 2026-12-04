@@ -144,15 +144,44 @@ defmodule MobDev.InsiderTest do
                ~w(live start --node n@127.0.0.1 --cookie-file #{@cookie_file} --component logger)
     end
 
-    test "help, report and reports get no target" do
-      for op <- ~w(help report reports) do
-        assert Insider.targetless?(op)
-        assert Insider.command(op, nil, nil, ~w(start)) == ["live", op, "start"]
-      end
-
-      refute Insider.targetless?("status")
-      refute Insider.targetless?(nil)
+    test "without a node there is no target" do
+      assert Insider.command("help", nil, nil, ~w(start)) == ~w(live help start)
     end
+  end
+
+  describe "targets_node?/1" do
+    defp req(operation, fields \\ []),
+      do: Map.merge(%{operation: operation, node: nil, devices: [], rest: []}, Map.new(fields))
+
+    test "help and report never take a target, even with --node" do
+      refute Insider.targets_node?(req("help"))
+      refute Insider.targets_node?(req("report", node: "a@127.0.0.1"))
+    end
+
+    test "reports takes one only when --node or --device names it" do
+      refute Insider.targets_node?(req("reports"))
+      assert Insider.targets_node?(req("reports", node: "a@127.0.0.1"))
+      assert Insider.targets_node?(req("reports", devices: ["d134"]))
+    end
+
+    test "every other operation, and the overview, run on a node" do
+      assert Insider.targets_node?(req("status"))
+      assert Insider.targets_node?(req(nil))
+    end
+  end
+
+  test "near_misses/2 lists the app-prefixed names app_nodes/2 doesn't take" do
+    epmd = [
+      {"inspike_ios_agent1", 1},
+      {"inspike_android_ZY22-X", 2},
+      {"inspike_ios_d134e7bc", 3},
+      {"other_ios", 4}
+    ]
+
+    assert Insider.near_misses(epmd, :inspike) == [
+             "inspike_android_ZY22-X@127.0.0.1",
+             "inspike_ios_agent1@127.0.0.1"
+           ]
   end
 
   describe "locate_escript/3" do
@@ -230,17 +259,27 @@ defmodule MobDev.InsiderTest do
     assert message =~ "/home/me/.mix/escripts"
   end
 
-  describe "no_nodes_message/3" do
+  describe "no_nodes_message/4" do
     test "with nothing running, names mix mob.connect for Android and rules out iPhones" do
-      message = Insider.no_nodes_message(:inspike, [], [])
+      message = Insider.no_nodes_message(:inspike, [], [], [])
 
       assert message =~ "No running node of inspike"
       assert message =~ "mix mob.connect --no-iex"
       assert message =~ "Physical iPhone: not supported"
+      assert message =~ "pass it as --node NAME@127.0.0.1"
+      refute message =~ "Registered names"
+    end
+
+    test "lists names that almost matched, for --node" do
+      message = Insider.no_nodes_message(:inspike, [], [], ["inspike_ios_agent1@127.0.0.1"])
+
+      assert message =~
+               "Registered names that start with the app's (pass one as --node):\n" <>
+                 "  inspike_ios_agent1@127.0.0.1"
     end
 
     test "with --device matching nothing, lists what is running" do
-      message = Insider.no_nodes_message(:inspike, ["a@127.0.0.1"], ["zz99"])
+      message = Insider.no_nodes_message(:inspike, ["a@127.0.0.1"], ["zz99"], [])
 
       assert message =~ "--device zz99"
       assert message =~ "  a@127.0.0.1"

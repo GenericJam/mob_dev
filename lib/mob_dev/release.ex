@@ -73,12 +73,6 @@ defmodule MobDev.Release do
       File.write!(script_path, release_device_sh())
       File.chmod!(script_path, 0o755)
 
-      # The script copies every `$MOB_BUILD_PATH/lib/*/ebin`; the app's own
-      # carries the generated mob_app_config.beam (see MobDev.AppConfig),
-      # evaluated for the Mix env this task runs in and baked for a release
-      # (Insider forced to production, so it refuses the build).
-      MobDev.AppConfig.write!(Mix.Project.compile_path(), release: true)
-
       project_env = project_release_env(project_swift_sources, project_nifs, plugin_archives)
       info_plist = write_release_info_plist!(activated, inputs_dir)
       env = release_env(cfg, otp_root, info_plist, plugin_env, project_env)
@@ -104,12 +98,23 @@ defmodule MobDev.Release do
       # success or failure (MOB-425, the MOB-313 rule for the dev builds).
       # The asset catalog to compile is handed over as MOB_ASSET_CATALOG: a
       # copy carrying the launch screen's icon (MobDev.LaunchIcon).
+      #
+      # The app config (MobDev.AppConfig) is baked for a release (Insider
+      # forced to production, so it refuses the build) into the scratch dir,
+      # not `_build`, where a concurrent `mix mob.watch` rewrites it with the
+      # dev config; the script copies it over the one in the BEAMs it ships.
       status =
         MobDev.NativeBuild.with_temp_build_dir("release", fn build_dir ->
+          app_config = MobDev.AppConfig.write!(Path.join(build_dir, "app_config"), release: true)
+
           MobDev.LaunchIcon.with_catalog(fn catalog ->
             {_, status} =
               System.cmd("bash", [script_path],
-                env: [{"MOB_RELEASE_BUILD_DIR", build_dir}, {"MOB_ASSET_CATALOG", catalog} | env],
+                env: [
+                  {"MOB_RELEASE_BUILD_DIR", build_dir},
+                  {"MOB_ASSET_CATALOG", catalog},
+                  {"MOB_RELEASE_APP_CONFIG", app_config} | env
+                ],
                 stderr_to_stdout: true,
                 into: IO.stream()
               )
@@ -817,6 +822,10 @@ defmodule MobDev.Release do
       for lib_dir in "$BUILD_LIB"/*/ebin; do
           cp "$lib_dir"/* "$BEAMS_DIR/" 2>/dev/null || true
       done
+      # The release's app config (MobDev.AppConfig, release: true), written
+      # outside _build so a concurrent `mix mob.watch` can't swap in the dev
+      # config; it replaces the copy that came with the app's ebin.
+      cp "${MOB_RELEASE_APP_CONFIG:?MOB_RELEASE_APP_CONFIG not set}" "$BEAMS_DIR/mob_app_config.beam"
 
       SQLITE_STATIC_LIB=""
       if [ -d "$BUILD_LIB/exqlite" ]; then

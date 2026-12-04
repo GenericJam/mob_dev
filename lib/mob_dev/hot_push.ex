@@ -156,8 +156,7 @@ defmodule MobDev.HotPush do
   @doc """
   Returns ebin directories for runtime deps only (no dev-only tooling).
   Used by `Deployer` so the filesystem push matches the dist push scope, and by
-  `ReleaseAndroid` with `target: :android_release`, which also bakes the app
-  config for a release (`MobDev.AppConfig.read/1`'s `release: true`).
+  `ReleaseAndroid` with `target: :android_release`.
   """
   @spec runtime_beam_dirs(keyword()) :: [String.t()]
   def runtime_beam_dirs(opts \\ []) do
@@ -166,7 +165,7 @@ defmodule MobDev.HotPush do
 
     select_runtime_beam_dirs(
       Mix.Project.build_path(),
-      app_compile_path(Keyword.get(opts, :target, :dev)),
+      app_compile_path(),
       runtime,
       project_app
     )
@@ -213,9 +212,8 @@ defmodule MobDev.HotPush do
   # Every BEAM set that ships the app's own ebin (the filesystem and dist pushes
   # of `mix mob.deploy`, `mix mob.watch`/`mob.push`, the Android release) comes
   # through here, so this is where the generated `mob_app_config` module is
-  # (re)written next to <app>.beam: one hook instead of one per platform. A
-  # release target bakes it for a release (Insider forced to production).
-  defp app_compile_path(target \\ :dev) do
+  # (re)written next to <app>.beam: one hook instead of one per platform.
+  defp app_compile_path do
     if Mix.Project.umbrella?() do
       Mix.raise(
         "mob does not support umbrella applications — run mix mob.deploy from a " <>
@@ -224,15 +222,9 @@ defmodule MobDev.HotPush do
     end
 
     compile_path = Mix.Project.compile_path()
-    MobDev.AppConfig.write!(compile_path, release: release_target?(target))
+    MobDev.AppConfig.write!(compile_path)
     compile_path
   end
-
-  @doc false
-  # Whether a `runtime_lib_names/1` target builds a release, whose app config
-  # is baked with `release: true`. Public for testing.
-  @spec release_target?(atom()) :: boolean()
-  def release_target?(target), do: target in [:android_release, :ios_release]
 
   @doc """
   Names of the libs that ship to the device: the project's runtime deps and

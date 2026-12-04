@@ -20,8 +20,11 @@
   `welcome`, `start`, `mark`, `digest --since-mark`, `events`, `stop`).
   `mix mob.insider OPERATION [ARGS...]` runs `insider-lab live OPERATION` on
   the node (`--node` / `--device` choose among several) and exits with its
-  status; `help`, `report` and `reports` run without a target, and a flag
-  before the operation is a usage error. The cookie file is the project's
+  status; `help` and `report` run without a target, as does `reports` unless
+  `--node`/`--device` names one, and a flag before the operation is a usage
+  error. A node deployed with a custom `--node-suffix` is reached with
+  `--node`; when no node is found, the names that start with the app's are
+  listed. The cookie file is the project's
   private distribution cookie. Works on iOS simulators, and on Android
   emulators and phones after `mix mob.connect --no-iex`; physical iPhones are
   not supported (insider-lab observes only nodes on this Mac). Dev builds

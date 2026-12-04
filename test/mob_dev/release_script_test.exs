@@ -115,6 +115,55 @@ defmodule MobDev.ReleaseScriptTest do
       assert sh =~ ~s|echo "ERROR: no compiled BEAMs under $BUILD_LIB" >&2|
       refute sh =~ "_build/dev"
     end
+
+    # The release's app config (Insider forced to production) is written
+    # outside _build, where `mix mob.watch` rewrites the dev one, and copied
+    # over the copy the app's ebin brought along.
+    @tag :tmp_dir
+    test "ships MOB_RELEASE_APP_CONFIG over the app ebin's mob_app_config.beam",
+         %{sh: sh, tmp_dir: dir} do
+      [block] =
+        Regex.run(
+          Regex.compile!(
+            "^for lib_dir in \"\\$BUILD_LIB\"/\\*/ebin; do\\n.*?^cp \"\\$\\{MOB_RELEASE_APP_CONFIG.*?\\n",
+            "ms"
+          ),
+          sh
+        )
+
+      ebin = Path.join(dir, "build/lib/my_app/ebin")
+      File.mkdir_p!(ebin)
+      File.write!(Path.join(ebin, "mob_app_config.beam"), "dev")
+      File.write!(Path.join(ebin, "my_app.beam"), "app")
+      File.write!(Path.join(dir, "release_config.beam"), "release")
+      beams = Path.join(dir, "beams")
+      File.mkdir_p!(beams)
+
+      env = [
+        {"BUILD_LIB", Path.join(dir, "build/lib")},
+        {"BEAMS_DIR", beams},
+        {"MOB_RELEASE_APP_CONFIG", Path.join(dir, "release_config.beam")}
+      ]
+
+      assert {_, 0} = System.cmd("bash", ["-euc", block], env: env, stderr_to_stdout: true)
+      assert File.read!(Path.join(beams, "mob_app_config.beam")) == "release"
+      assert File.read!(Path.join(beams, "my_app.beam")) == "app"
+
+      assert {out, status} =
+               System.cmd("bash", ["-euc", block],
+                 env:
+                   List.keyreplace(
+                     env,
+                     "MOB_RELEASE_APP_CONFIG",
+                     0,
+                     {"MOB_RELEASE_APP_CONFIG", nil}
+                   ),
+                 stderr_to_stdout: true
+               )
+
+      assert status != 0
+      assert out =~ "MOB_RELEASE_APP_CONFIG not set"
+    end
   end
 
   describe "Apple bundle policy: strip disallowed binaries" do

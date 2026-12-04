@@ -296,6 +296,35 @@ defmodule MobDev.ReleaseAndroidTest do
       assert listing =~ "lib/inets-9.8.1/ebin/inets.app"
     end
 
+    test "ships Insider's environment as production, baked into the staging copy, not _build",
+         %{tmp_dir: dir} do
+      otp = build_shared_cached_otp(dir)
+
+      run_project_stage_and_zip(dir, :rel_ins, otp,
+        root_apps: [:kernel, :stdlib, :elixir, :carrier],
+        carrier_optional: [],
+        mob_exs: "import Config\n",
+        # Unconditional: tests run in MIX_ENV=test, where a generated app's
+        # `config_env() == :dev` branch would not apply.
+        config_exs: "import Config\nconfig :insider, :environment, :development\n"
+      )
+
+      project = Path.join(dir, "rel_ins")
+      zip = Path.join(project, "android/app/src/release/assets/otp.zip")
+
+      {:ok, [{_, shipped}]} =
+        :zip.unzip(String.to_charlist(zip), [
+          :memory,
+          file_list: [~c"rel_ins/mob_app_config.beam"]
+        ])
+
+      assert baked_insider(shipped) == [environment: :production]
+
+      # _build keeps the dev config, which `mix mob.watch` may rewrite at any time.
+      in_build = Path.join(project, "_build/prod/lib/rel_ins/ebin/mob_app_config.beam")
+      assert baked_insider(File.read!(in_build)) == [environment: :development]
+    end
+
     test "no-slim still removes an excluded optional OTP app", %{tmp_dir: dir} do
       otp = build_shared_cached_otp(dir)
 
@@ -374,6 +403,17 @@ defmodule MobDev.ReleaseAndroidTest do
     listing
   end
 
+  # The `:insider` config a `mob_app_config` BEAM gives the device.
+  defp baked_insider(beam) do
+    {:module, mod} = :code.load_binary(:mob_app_config, ~c"mob_app_config.beam", beam)
+    # apply/3: the module doesn't exist when this file compiles.
+    apply(mod, :config, [])[:insider]
+  after
+    :code.purge(:mob_app_config)
+    :code.delete(:mob_app_config)
+    :code.purge(:mob_app_config)
+  end
+
   defp restore_env(name, nil), do: System.delete_env(name)
   defp restore_env(name, value), do: System.put_env(name, value)
 
@@ -441,6 +481,11 @@ defmodule MobDev.ReleaseAndroidTest do
     """)
 
     File.write!(Path.join(project, "mob.exs"), Keyword.fetch!(opts, :mob_exs))
+
+    if config_exs = opts[:config_exs] do
+      File.mkdir_p!(Path.join(project, "config"))
+      File.write!(Path.join(project, "config/config.exs"), config_exs)
+    end
 
     write_build_app(
       compile_path,

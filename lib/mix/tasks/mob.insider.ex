@@ -23,9 +23,15 @@ defmodule Mix.Tasks.Mob.Insider do
   With arguments, `mix mob.insider OPERATION [ARGS...]` runs
   `insider-lab live OPERATION --node NODE --cookie-file PATH ARGS...` on the
   app's node and exits with insider-lab's status. Repeated calls are quicker
-  with the printed `N` line and `insider-lab` itself. `help`, `report` and
-  `reports` take no target: they run as `insider-lab live OPERATION ARGS...`
-  without looking for a node.
+  with the printed `N` line and `insider-lab` itself. `help` and `report` take
+  no target: they run as `insider-lab live OPERATION ARGS...` without looking
+  for a node; so does `reports`, unless `--node` or `--device` names one.
+
+  Nodes are recognised by the names mob_dev gives them (`<app>_ios`,
+  `<app>_ios_<simulator UDID prefix>`, `<app>_android[_<serial>]`). One deployed
+  with a custom suffix (`mix mob.deploy --node-suffix`) needs
+  `--node NAME@127.0.0.1`; when no node is found, the names that start with
+  the app's are listed.
 
   ## Options
 
@@ -89,19 +95,21 @@ defmodule Mix.Tasks.Mob.Insider do
   # other than the current Mix project.
   @spec run(Insider.request(), atom(), String.t()) :: :ok
   def run(request, app, bundle_id) do
-    if Insider.targetless?(request.operation),
-      do: run_escript!(Insider.command(request.operation, nil, nil, request.rest)),
-      else: run_on_node(request, app, bundle_id)
+    if Insider.targets_node?(request),
+      do: run_on_node(request, app, bundle_id),
+      else: run_escript!(Insider.command(request.operation, nil, nil, request.rest))
   end
 
   defp run_on_node(request, app, bundle_id) do
     cookie_file = DistCookie.default_path(bundle_id)
     DistCookie.load_or_create!(cookie_file)
-    nodes = if request.node, do: [request.node], else: Insider.app_nodes(Tunnel.epmd_names(), app)
+    epmd_names = if request.node, do: [], else: Tunnel.epmd_names()
+    nodes = if request.node, do: [request.node], else: Insider.app_nodes(epmd_names, app)
 
     case {request.operation, Insider.select_node(request, nodes)} do
       {_operation, {:error, :none}} ->
-        Mix.raise(Insider.no_nodes_message(app, nodes, request.devices))
+        near = Insider.near_misses(epmd_names, app)
+        Mix.raise(Insider.no_nodes_message(app, nodes, request.devices, near))
 
       {nil, {:error, {:ambiguous, several}}} ->
         Mix.shell().info(Insider.overview(several, cookie_file, escript(), escripts_dir()))
