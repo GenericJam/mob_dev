@@ -63,7 +63,10 @@
   dependency file, and the native build adds the same lines to an app's
   `ios/build.zig` and `ios/build_device.zig` generated before them, saying
   so, and recompiles the ObjC and Swift objects once. A build file it can't
-  patch gets a warning saying what to port. (MOB-407)
+  patch gets a warning naming the step to port. A file whose Swift glob still
+  uses `b.build_root` (mob_new 0.3.14-0.6.16, which builds only on zig
+  0.17.0-dev.269) is left alone; `mix mob.doctor` says how to update it.
+  (MOB-407)
 
 - **Android armeabi-v7a: apps generated before mob_new 0.6.19 now get FPU
   float math in C.** Zig's `arm-linux-androideabi` is soft-float, so their

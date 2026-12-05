@@ -188,9 +188,29 @@ defmodule MobDev.NativeBuildPatchTest do
           ~s|b.fmt("{s}/ios/MobText.swift", .{mob_dir})|
         )
 
-      assert {:no_match, out} = NativeBuild.inject_ios_header_deps(no_glob)
+      assert {{:no_match, [:swift]}, out} = NativeBuild.inject_ios_header_deps(no_glob)
       assert out =~ ~s|"-MD", "-MF"|
       refute out =~ "addFileInput"
+
+      # The warning names only the step left to port, not the one just patched.
+      warning = NativeBuild.ios_header_deps_warning("ios/build.zig", [:swift])
+      assert warning =~ "Swift step's mob/ios glob"
+      refute warning =~ "-MD -MF"
+    end
+
+    # mob_new 0.3.14-0.6.16 globbed through `b.build_root`, which only zig
+    # 0.17.0-dev.269 configures, and dev.269 has no addDepFileOutputArg2: the
+    # patch would turn the file into one no zig builds.
+    test "leaves a build file whose Swift glob uses b.build_root alone" do
+      dev269 =
+        String.replace(
+          @ios_pre_407,
+          ~s|std.Io.Dir.openDirAbsolute(glob_io, b.fmt("{s}/ios", .{mob_dir}), .{ .iterate = true })|,
+          ~s|b.build_root.handle.openDir(b.fmt("{s}/ios", .{mob_dir}), .{ .iterate = true })|
+        )
+
+      assert dev269 =~ "b.build_root.handle"
+      assert {:build_root, ^dev269} = NativeBuild.inject_ios_header_deps(dev269)
     end
   end
 

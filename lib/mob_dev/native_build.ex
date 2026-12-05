@@ -799,18 +799,29 @@ defmodule MobDev.NativeBuild do
 
   # Ensure an iOS build file (build.zig / build_device.zig) rebuilds the ObjC
   # and Swift objects when a header they read changes. `:patched` when either
-  # step was patched, `:no_match` when either can't be (the source still
-  # carries the other), else `:already`. Pure.
+  # step was patched, `{:no_match, parts}` naming the step(s) not in the
+  # template's form (the source still carries the other's patch), else
+  # `:already`. `:build_root` leaves the source alone: a Swift glob through
+  # `b.build_root` (mob_new 0.3.14-0.6.16) only configures on zig
+  # 0.17.0-dev.269, which has no `addDepFileOutputArg2`, so the patch would
+  # break the one zig that builds it (`mix mob.doctor` says how to update it).
+  # Pure.
   @doc false
-  @spec inject_ios_header_deps(String.t()) :: {:already | :patched | :no_match, String.t()}
+  @spec inject_ios_header_deps(String.t()) ::
+          {:already | :patched | :build_root | {:no_match, [:objc | :swift]}, String.t()}
   def inject_ios_header_deps(src) do
-    {objc, src} = inject_at(src, ~s("-MF"), @objc_compile, @objc_depfile <> @objc_compile)
-    {swift, src} = inject_at(src, "swift_run.addFileInput(", @swift_glob, @swift_glob_headers)
+    if Mix.Tasks.Mob.Doctor.__ios_swift_glob_status__(src) == :build_root do
+      {:build_root, src}
+    else
+      {objc, src} = inject_at(src, ~s("-MF"), @objc_compile, @objc_depfile <> @objc_compile)
+      {swift, src} = inject_at(src, "swift_run.addFileInput(", @swift_glob, @swift_glob_headers)
+      missing = for {part, :no_match} <- [objc: objc, swift: swift], do: part
 
-    cond do
-      :no_match in [objc, swift] -> {:no_match, src}
-      :patched in [objc, swift] -> {:patched, src}
-      true -> {:already, src}
+      cond do
+        missing != [] -> {{:no_match, missing}, src}
+        :patched in [objc, swift] -> {:patched, src}
+        true -> {:already, src}
+      end
     end
   end
 
@@ -825,9 +836,7 @@ defmodule MobDev.NativeBuild do
   end
 
   # Applies an inject_* kernel to an app-owned build file, writes the file when
-  # the source changed (a `:no_match` from inject_ios_header_deps/1 can still
-  # carry one of its two patches), says what happened, and returns the new
-  # source.
+  # the source changed, says what happened, and returns the new source.
   defp patch_build_file(path, inject, patched_msg, no_match_msg) do
     src = File.read!(path)
     {status, new_src} = inject.(src)
@@ -842,18 +851,48 @@ defmodule MobDev.NativeBuild do
     new_src
   end
 
+  # inject_ios_header_deps/1 on an app's iOS build file. A `{:no_match, _}` can
+  # still carry the other step's patch, so the file is written whenever it
+  # changed. `:build_root` is left to `mix mob.doctor`, which fails that file.
   defp patch_ios_header_deps(build_file) do
-    patch_build_file(
-      build_file,
-      &inject_ios_header_deps/1,
-      "Added header dependency tracking to #{build_file}: a header-only change in " <>
-        "mob reused stale objects (build file predated the fix). This build " <>
-        "recompiles the ObjC and Swift objects once.",
-      "Could not add header dependency tracking to #{build_file}, so a header-only " <>
-        "change in mob can reuse a stale object (crash: unrecognized selector). Port " <>
-        "addObjcObject's -MD -MF lines and the .h branch of the Swift step's mob/ios " <>
-        "glob from mob_new's ios templates, or delete ios/.zig-cache after updating mob."
-    )
+    src = File.read!(build_file)
+    {status, new_src} = inject_ios_header_deps(src)
+
+    if new_src != src do
+      File.write!(build_file, new_src)
+
+      IO.puts(
+        "  Added header dependency tracking to #{build_file}: a header-only change in " <>
+          "mob reused stale objects (build file predated the fix). This build " <>
+          "recompiles the ObjC and Swift objects once."
+      )
+    end
+
+    case status do
+      {:no_match, missing} ->
+        IO.puts(
+          "  #{IO.ANSI.yellow()}#{ios_header_deps_warning(build_file, missing)}#{IO.ANSI.reset()}"
+        )
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc false
+  # The warning for the steps inject_ios_header_deps/1 couldn't patch, naming
+  # only those. Public for tests.
+  @spec ios_header_deps_warning(String.t(), [:objc | :swift]) :: String.t()
+  def ios_header_deps_warning(build_file, missing) do
+    steps =
+      Enum.map_join(missing, " and ", fn
+        :objc -> "addObjcObject's -MD -MF lines"
+        :swift -> "the .h branch of the Swift step's mob/ios glob"
+      end)
+
+    "Could not add header dependency tracking to #{build_file}, so a header-only " <>
+      "change in mob can reuse a stale object (crash: unrecognized selector). Port " <>
+      "#{steps} from mob_new's ios templates, or delete ios/.zig-cache after updating mob."
   end
 
   @doc false
