@@ -13,6 +13,17 @@
   the release prints that it couldn't check. `screenshot/3` passes for `--ios`
   with `ios_release_screenshot: true`.
 
+### Fixed
+
+- **A wired iPhone's node is found when its first mDNS answer lacks the USB
+  address.** `mix mob.connect` (and anything that connects through
+  `MobDev.Connector`) looked the phone's `.local` name up once, for up to
+  3 s. When that answer had only the phone's WiFi address, or came back
+  empty, the connect failed with `device usb ip: no USB link-local IP …`
+  even though the phone was on the cable; mob_ci's iPhone lane hit this about
+  once a night (MOB-506). It now repeats the lookup every 500 ms, for up to
+  10 s, until an answer has the link-local address.
+
 ## [0.7.39] - 2026-12-04
 
 ### Fixed

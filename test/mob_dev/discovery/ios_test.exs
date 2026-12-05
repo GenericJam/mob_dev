@@ -499,11 +499,34 @@ defmodule MobDev.Discovery.IOSTest do
 
       assert IOS.usb_link_local_ip("00008110-001E1C3A34F8401E",
                devices: @devices,
-               resolve: wifi_only
+               resolve: wifi_only,
+               retry_ms: 10,
+               timeout_ms: 100
              ) == nil
 
       assert IOS.usb_link_local_ip("00008110-001E1C3A34F8401E", devices: [], resolve: &resolve/1) ==
                nil
+    end
+
+    # MOB-506: a lookup can come back before the phone's USB interface answers,
+    # with only its WiFi address (or none); a later one has the link-local.
+    test "looks the name up again when an answer lacks the link-local address" do
+      {:ok, answers} =
+        Agent.start_link(fn -> [[], ["192.168.0.185"], ["192.168.0.185", "169.254.1.100"]] end)
+
+      resolve = fn "Kevins-iPhone.local" ->
+        Agent.get_and_update(answers, fn
+          [last] -> {last, [last]}
+          [next | rest] -> {next, rest}
+        end)
+      end
+
+      assert IOS.usb_link_local_ip("00008110-001E1C3A34F8401E",
+               devices: @devices,
+               resolve: resolve,
+               retry_ms: 10,
+               timeout_ms: 1_000
+             ) == "169.254.1.100"
     end
 
     test "a lookup that hangs is abandoned at the deadline" do
