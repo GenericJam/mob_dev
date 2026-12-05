@@ -985,9 +985,10 @@ defmodule Mix.Tasks.Mob.Doctor do
                  "MobBridge.kt.eex: replace MobGpuSurfaceView and MobGpuRenderer " <>
                  "with MobGpuTextureView, MobGpuRenderThread and MobGpuRenderer, " <>
                  "construct MobGpuTextureView in MobGpuView's AndroidView factory, " <>
-                 "and swap the android.opengl.GLSurfaceView import for EGL14, " <>
+                 "swap the android.opengl.GLSurfaceView import for EGL14, " <>
                  "EGLConfig, EGLExt, SurfaceTexture, Handler, HandlerThread and " <>
-                 "TextureView."}
+                 "TextureView, and remove the javax.microedition.khronos EGLConfig " <>
+                 "and GL10 imports (the two EGLConfig imports conflict)."}
             ]
           else
             []
@@ -1000,14 +1001,14 @@ defmodule Mix.Tasks.Mob.Doctor do
   end
 
   @doc false
-  # Pure kernel: true when this MobBridge.kt renders gpu_view through a class
-  # extending GLSurfaceView. Public for tests. Matching the supertype clause,
-  # not the bare word, leaves a fixed bridge whose comments say why it isn't
-  # "a GLSurfaceView (MOB-559)" unflagged.
+  # Pure kernel: true when this MobBridge.kt still has the pre-fix gpu_view
+  # class, MobGpuSurfaceView, which every mob_new template before MOB-559
+  # generated. Public for tests. Keyed on that class declaration rather than
+  # on GLSurfaceView, so a fixed bridge whose comments name GLSurfaceView, or
+  # an app's own unrelated GLSurfaceView, isn't flagged.
   @spec __gpu_view_on_surface_view__(String.t()) :: boolean()
   def __gpu_view_on_surface_view__(content) do
-    Regex.match?(Regex.compile!("fun\\s+MobGpuView\\s*\\("), content) and
-      Regex.match?(Regex.compile!(":\\s*GLSurfaceView\\s*\\("), content)
+    Regex.match?(Regex.compile!("class\\s+MobGpuSurfaceView\\b"), content)
   end
 
   # ── Kotlin Gradle plugin CVE-2026-53914 (MOB-497) ─────────────────────────

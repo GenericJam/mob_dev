@@ -387,8 +387,9 @@ defmodule Mix.Tasks.Mob.DoctorTest do
       refute Mix.Tasks.Mob.Doctor.__gpu_view_on_surface_view__(fixed)
     end
 
-    test "does not flag an app generated before Mob.UI.gpu_view existed" do
+    test "does not flag an app's own GLSurfaceView next to a ported gpu_view" do
       no_gpu_view = """
+      private fun MobGpuView(node: MobNode, modifier: Modifier) {}
       private class SomeOtherGl(context: Context) : GLSurfaceView(context)
       """
 
