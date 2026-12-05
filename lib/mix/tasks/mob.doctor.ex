@@ -745,6 +745,7 @@ defmodule Mix.Tasks.Mob.Doctor do
         check_component_event_jni(),
         check_sheet_dismiss_wire_shape(),
         check_startup_status_hooks(),
+        check_gpu_view_surface(),
         check_app_lifecycle_hooks(),
         check_kotlin_gradle_plugin()
       ])
@@ -955,6 +956,59 @@ defmodule Mix.Tasks.Mob.Doctor do
     Enum.reject(~w(setStartupPhase setStartupError), fn name ->
       Regex.match?(Regex.compile!("@JvmStatic\\s+(?:public\\s+)?fun\\s+#{name}\\s*\\("), content)
     end)
+  end
+
+  # ── GpuView on a SurfaceView (MOB-559) ────────────────────────────────────
+  #
+  # Apps generated before mob_new's MOB-559 fix render Mob.UI.gpu_view through
+  # a GLSurfaceView. A SurfaceView switches the whole window to a translucent
+  # format and clears a hole in it for its GL layer; under Compose's
+  # AndroidView that clear also wiped whatever the window had drawn before
+  # the view, so the screen showed the GL rectangle and lost the rest (black
+  # on a moto g power, Android 11, and a moto e, Android 10; the elements
+  # above the view missing on an API 29 emulator). MobBridge.kt is app-owned,
+  # so this detects rather than patches
+  # (decisions/2026-08-25-detect-dont-autopatch-native-source.md).
+  defp check_gpu_view_surface do
+    "android/app/src/main/java/**/MobBridge.kt"
+    |> Path.wildcard()
+    |> Enum.flat_map(fn path ->
+      case File.read(path) do
+        {:ok, content} ->
+          if __gpu_view_on_surface_view__(content) do
+            [
+              {:warn, "gpu_view surface (#{path})",
+               "renders Mob.UI.gpu_view through a GLSurfaceView. On Android 10 " <>
+                 "and 11 a screen with a gpu_view can lose everything drawn before " <>
+                 "the view, leaving the window black around the GL rectangle",
+               "Port from a freshly generated app (mix mob.new) or mob_new's " <>
+                 "MobBridge.kt.eex: replace MobGpuSurfaceView and MobGpuRenderer " <>
+                 "with MobGpuTextureView, MobGpuRenderThread and MobGpuRenderer, " <>
+                 "construct MobGpuTextureView in MobGpuView's AndroidView factory, " <>
+                 "swap the android.opengl.GLSurfaceView import for EGL14, " <>
+                 "EGLConfig, EGLExt, SurfaceTexture, Handler, HandlerThread and " <>
+                 "TextureView, and remove the javax.microedition.khronos EGLConfig " <>
+                 "and GL10 imports (the two EGLConfig imports conflict)."}
+            ]
+          else
+            []
+          end
+
+        {:error, _} ->
+          []
+      end
+    end)
+  end
+
+  @doc false
+  # Pure kernel: true when this MobBridge.kt still has the pre-fix gpu_view
+  # class, MobGpuSurfaceView, which every mob_new template before MOB-559
+  # generated. Public for tests. Keyed on that class declaration rather than
+  # on GLSurfaceView, so a fixed bridge whose comments name GLSurfaceView, or
+  # an app's own unrelated GLSurfaceView, isn't flagged.
+  @spec __gpu_view_on_surface_view__(String.t()) :: boolean()
+  def __gpu_view_on_surface_view__(content) do
+    Regex.match?(Regex.compile!("class\\s+MobGpuSurfaceView\\b"), content)
   end
 
   # ── Kotlin Gradle plugin CVE-2026-53914 (MOB-497) ─────────────────────────
