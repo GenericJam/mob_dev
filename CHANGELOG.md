@@ -13,6 +13,19 @@
   the release prints that it couldn't check. `screenshot/3` passes for `--ios`
   with `ios_release_screenshot: true`.
 
+- **iOS plugin views can send events.** The generated `mob_register_plugins()`
+  instantiated every plugin view as `<swift_struct>(props: props)` and dropped
+  the registry's send closure, so a SwiftUI plugin view had no way to fire
+  `handle_event/3` (Android's `android.factory` always got `send`). A
+  `ui_components` entry now opts in with `ios: %{swift_init: :props_send}`, and
+  the bootstrap calls `<swift_struct>(props: props, send: send)`; declare
+  `let send: MobNativeSend` after `props` in the struct. Without `swift_init`
+  (or with `:props`) nothing changes, so existing plugins keep compiling.
+  `mix mob.validate_plugin` rejects any other `swift_init` value and warns
+  when the struct in `ios.swift_files` and the manifest disagree about `send`;
+  a native build with an unknown value stops and names the plugin
+  (GenericJam/mob_dev#145).
+
 ### Fixed
 
 - **A wired iPhone's node is found when its first mDNS answer lacks the USB

@@ -41,6 +41,38 @@ defmodule MobDev.Plugin.IOSBootstrapTest do
       assert src =~ "AnyView(MobSignaturePadView(props: props))"
     end
 
+    # MOB-585: the registry hands every factory a send closure; a struct that
+    # opts in with swift_init: :props_send gets it.
+    test "passes the send closure to a struct that opts in with swift_init: :props_send" do
+      component = put_in(signature_pad_component(), [:ios, :swift_init], :props_send)
+      src = IOSBootstrap.swift_source([{"/a", base(%{ui_components: [component]})}])
+
+      assert src =~
+               ~s|register("MobDemoSignaturePad_View") { props, send in\n| <>
+                 "        AnyView(MobSignaturePadView(props: props, send: send))"
+    end
+
+    test "a struct without swift_init, or with :props, keeps the props-only initializer" do
+      explicit = put_in(signature_pad_component(), [:ios, :swift_init], :props)
+
+      for component <- [signature_pad_component(), explicit] do
+        src = IOSBootstrap.swift_source([{"/a", base(%{ui_components: [component]})}])
+
+        assert src =~
+                 ~s|register("MobDemoSignaturePad_View") { props, _send in\n| <>
+                   "        AnyView(MobSignaturePadView(props: props))"
+      end
+    end
+
+    test "stops the build on a swift_init it can't call, naming the plugin" do
+      component = put_in(signature_pad_component(), [:ios, :swift_init], :props_and_send)
+      plugins = [{"/a", base(%{name: :sig_pad, ui_components: [component]})}]
+
+      error = assert_raise Mix.Error, fn -> IOSBootstrap.swift_source(plugins) end
+      assert error.message =~ ":sig_pad"
+      assert error.message =~ "swift_init :props_and_send"
+    end
+
     test "preserves order across plugins (activation order, then declaration order)" do
       plugins = [
         {"/a",

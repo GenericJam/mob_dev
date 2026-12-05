@@ -23,21 +23,30 @@ defmodule MobDev.Plugin.IOSBootstrap do
   entry point regardless of how many plugins it has activated.
 
   The mapping from a `ui_components` entry to a `register` call comes from
-  two manifest fields:
+  three manifest fields:
 
     * `ui_components.ios.view_module` — the registry key (string match against
       `MobNode.nativeViewModule`); the BEAM derives this from
       `Mob.Component.module_name/1` so it must agree with the manifest.
-    * `ui_components.ios.swift_struct` — the Swift struct name to instantiate
-      (`StructName(props: props)`). Two plugins are free to register
-      different `view_module` keys that resolve to the same struct, and the
-      struct name need not be derivable from the registry key.
+    * `ui_components.ios.swift_struct` — the Swift struct name to instantiate.
+      Two plugins are free to register different `view_module` keys that
+      resolve to the same struct, and the struct name need not be derivable
+      from the registry key.
+    * `ui_components.ios.swift_init` — which initializer that struct has:
+      `:props` (the default, `StructName(props: props)`) or `:props_send`
+      (`StructName(props: props, send: send)`, for a view that fires events
+      through the registry's `MobNativeSend` closure, as Android's
+      `android.factory` gets `(props, send)`). Opt-in, so a struct that only
+      takes `props` keeps compiling.
 
   A component without `:swift_struct` is silently skipped (the
   `MobDev.Plugin.Validator.validate_plugin/3` step is where authors get told
   to add the field); the validator's job is to surface this before build
   time. The generator stays purely transform-shaped so the build pipeline
-  never has to think about missing manifest fields.
+  never has to think about missing manifest fields. An unknown `:swift_init`
+  is the exception: either guess would fail the Swift compile far from the
+  manifest or silently drop the view's events, so the build stops with the
+  plugin named.
   """
 
   @doc """
@@ -88,13 +97,33 @@ defmodule MobDev.Plugin.IOSBootstrap do
   defp register_lines(component) do
     with view_module when is_binary(view_module) <- get_in(component, [:ios, :view_module]),
          swift_struct when is_binary(swift_struct) <- get_in(component, [:ios, :swift_struct]) do
+      {send_param, init_args} = init_call(component)
+
       [
-        "    MobNativeViewRegistry.shared.register(\"#{view_module}\") { props, _send in",
-        "        AnyView(#{swift_struct}(props: props))",
+        "    MobNativeViewRegistry.shared.register(\"#{view_module}\") { props, #{send_param} in",
+        "        AnyView(#{swift_struct}(#{init_args}))",
         "    }"
       ]
     else
       _ -> []
+    end
+  end
+
+  # The closure's send parameter and the struct's initializer arguments.
+  defp init_call(component) do
+    case Map.get(component.ios, :swift_init, :props) do
+      :props ->
+        {"_send", "props: props"}
+
+      :props_send ->
+        {"send", "props: props, send: send"}
+
+      other ->
+        Mix.raise(
+          "plugin #{inspect(component[:plugin])}: ui_components " <>
+            "#{inspect(component.ios.view_module)}: " <>
+            MobDev.Plugin.Validator.swift_init_error(other)
+        )
     end
   end
 end
