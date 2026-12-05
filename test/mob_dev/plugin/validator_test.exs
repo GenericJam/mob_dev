@@ -423,6 +423,33 @@ defmodule MobDev.Plugin.ValidatorTest do
       refute Validator.swift_struct_takes_send(sources, "V")
     end
 
+    test "ignores a local send inside a member body and a nested type's send" do
+      sources = [
+        """
+        struct V: UIViewRepresentable {
+            let props: [String: Any]
+            func makeUIView(context: Context) -> UIView {
+                let send: MobNativeSend = { _, _ in }
+                return UIView()
+            }
+            final class Coordinator {
+                var send: MobNativeSend?
+            }
+        }
+        """
+      ]
+
+      refute Validator.swift_struct_takes_send(sources, "V")
+    end
+
+    test "a send property declared after a member with a body still counts" do
+      sources = [
+        "struct V: View {\n  var body: some View { Text(\"x\") }\n  let send: MobNativeSend\n}"
+      ]
+
+      assert Validator.swift_struct_takes_send(sources, "V")
+    end
+
     test "is :not_found when no source declares the struct" do
       assert Validator.swift_struct_takes_send(["struct Other {}"], "V") == :not_found
     end

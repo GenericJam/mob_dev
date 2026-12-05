@@ -651,13 +651,16 @@ defmodule MobDev.Plugin.Validator do
 
   defp swift_send_warning(_swift_struct, _swift_init, _takes_send), do: nil
 
-  # A `send` stored property, or an init with a `send:` parameter.
+  # A `send` stored property, or an init with a `send:` parameter, matched
+  # against the type's direct members only (`direct_members/1`).
   @swift_send_member ~r/\b(?:let|var)\s+send\s*:|\binit\s*\([^)]*\bsend\s*:/
 
   @doc false
   # Whether `swift_struct`, as declared in `sources` (its `struct` body and any
-  # `extension` of it), takes `send`. `:not_found` when no source declares the
-  # struct: there is nothing to compare. Line comments are ignored.
+  # `extension` of it), takes `send`. Only direct members count: a local
+  # `let send` inside `body` or a nested type's `var send` does not.
+  # `:not_found` when no source declares the struct: there is nothing to
+  # compare. Line comments are ignored.
   @spec swift_struct_takes_send([String.t()], String.t()) :: boolean() | :not_found
   def swift_struct_takes_send(sources, swift_struct) do
     name = Regex.escape(swift_struct)
@@ -666,7 +669,7 @@ defmodule MobDev.Plugin.Validator do
     if Enum.any?(sources, &Regex.match?(~r/\bstruct\s+#{name}\b/, &1)) do
       sources
       |> Enum.flat_map(&type_bodies(&1, name))
-      |> Enum.any?(&Regex.match?(@swift_send_member, &1))
+      |> Enum.any?(&Regex.match?(@swift_send_member, direct_members(&1)))
     else
       :not_found
     end
@@ -678,6 +681,25 @@ defmodule MobDev.Plugin.Validator do
       offset = start + len
       balanced_body(binary_part(source, offset, byte_size(source) - offset))
     end
+  end
+
+  # The body with every nested `{…}` block removed, leaving the member
+  # declarations (an init's parameter list stays; its body goes).
+  defp direct_members(body) do
+    {segments, _depth, from} =
+      body
+      |> :binary.matches(["{", "}"])
+      |> Enum.reduce({[], 0, 0}, fn {pos, 1}, {acc, depth, from} ->
+        case {:binary.at(body, pos), depth} do
+          {?{, 0} -> {[binary_part(body, from, pos - from) | acc], 1, nil}
+          {?{, d} -> {acc, d + 1, from}
+          {?}, 1} -> {acc, 0, pos + 1}
+          {?}, d} -> {acc, max(d - 1, 0), from}
+        end
+      end)
+
+    tail = if from, do: [binary_part(body, from, byte_size(body) - from)], else: []
+    segments |> Enum.reverse() |> Enum.concat(tail) |> Enum.join("\n")
   end
 
   # `rest` starts just inside an opening brace; returns up to its closing one.
