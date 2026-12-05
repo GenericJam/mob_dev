@@ -11,6 +11,11 @@ defmodule Mix.Tasks.Mob.Watch do
   Only modules that actually changed are pushed each cycle. A device another
   `agent-device` session has claimed is skipped (see `MobDev.DeviceLeases`).
 
+  A changed NIF module (one that calls `erlang:load_nif/2`) is not loaded:
+  reloading it would leave its NIF functions raising `:nif_not_loaded`. The
+  watcher names it; `mix mob.deploy` and an app restart run it (see
+  `MobDev.HotPush`).
+
   Press Ctrl-C to stop.
 
   Options:
@@ -79,11 +84,13 @@ defmodule Mix.Tasks.Mob.Watch do
 
     # Initial compile + push everything so device is in sync.
     recompile()
-    {pushed, _} = MobDev.HotPush.push_all(nodes)
+    {pushed, _, not_reloaded} = MobDev.HotPush.push_all(nodes)
 
     if pushed > 0 do
       IO.puts("  #{IO.ANSI.green()}✓ initial push: #{pushed} module(s)#{IO.ANSI.reset()}")
     end
+
+    warn_not_reloaded(not_reloaded)
 
     # Snapshot source mtimes.
     sources = MobDev.SourceWatch.snapshot()
@@ -119,7 +126,7 @@ defmodule Mix.Tasks.Mob.Watch do
 
       snapshot = MobDev.HotPush.snapshot_beams()
       recompile()
-      {pushed, failed} = MobDev.HotPush.push_changed(live_nodes, snapshot)
+      {pushed, failed, not_reloaded} = MobDev.HotPush.push_changed(live_nodes, snapshot)
 
       cond do
         pushed > 0 ->
@@ -131,15 +138,28 @@ defmodule Mix.Tasks.Mob.Watch do
             IO.puts("  #{IO.ANSI.red()}✗ #{mod}: #{inspect(reason)}#{IO.ANSI.reset()}")
           end)
 
+        not_reloaded != [] ->
+          :ok
+
         true ->
           IO.puts(
             "  #{IO.ANSI.yellow()}(compile ran but no new BEAMs — syntax error?)#{IO.ANSI.reset()}"
           )
       end
 
+      warn_not_reloaded(not_reloaded)
+
       IO.puts("")
       watch_loop(current2, live_nodes, cookie, debounce, interval)
     end
+  end
+
+  defp warn_not_reloaded([]), do: :ok
+
+  defp warn_not_reloaded(modules) do
+    IO.puts(
+      "  #{IO.ANSI.yellow()}#{MobDev.HotPush.not_reloaded_warning(modules)}#{IO.ANSI.reset()}"
+    )
   end
 
   # ── Helpers ─────────────────────────────────────────────────────────────────

@@ -87,7 +87,7 @@ Watch events broadcast on `"watch"` PubSub topic:
 
 ```elixir
 {:watch_status, :watching | :idle}
-{:watch_push,   %{pushed: [...], failed: [...], nodes: [...], files: [...]}}
+{:watch_push,   %{pushed: n, failed: [...], not_reloaded: [...], nodes: [...], files: [...]}}
 ```
 
 ## Hot-push transport (`mix mob.deploy`)

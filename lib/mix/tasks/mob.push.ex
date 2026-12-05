@@ -17,6 +17,11 @@ defmodule Mix.Tasks.Mob.Push do
   activated since the last `mix mob.deploy --native`, it warns that the
   installed app was built without it (see `MobDev.Plugin.NifActivation`).
 
+  A changed NIF module (one that calls `erlang:load_nif/2`) is not loaded:
+  reloading it would leave its NIF functions raising `:nif_not_loaded`. The
+  push names it; `mix mob.deploy` and an app restart run it (see
+  `MobDev.HotPush`).
+
   Options:
     --all      Push all modules, not just those changed since last compile
     --cookie   Use this cookie instead of the app's private one. `mob_secret`
@@ -76,12 +81,12 @@ defmodule Mix.Tasks.Mob.Push do
 
       IO.puts("#{IO.ANSI.cyan()}Pushing modules...#{IO.ANSI.reset()}")
 
-      {pushed, failed} =
+      {pushed, failed, not_reloaded} =
         if push_all,
           do: MobDev.HotPush.push_all(nodes),
           else: MobDev.HotPush.push_changed(nodes, snapshot)
 
-      if pushed == 0 and failed == [] do
+      if pushed == 0 and failed == [] and not_reloaded == [] do
         IO.puts("  #{IO.ANSI.yellow()}Nothing changed.#{IO.ANSI.reset()}")
       else
         if pushed > 0 do
@@ -91,6 +96,13 @@ defmodule Mix.Tasks.Mob.Push do
         Enum.each(failed, fn {mod, reason} ->
           IO.puts("  #{IO.ANSI.red()}✗ #{mod}: #{inspect(reason)}#{IO.ANSI.reset()}")
         end)
+
+        if not_reloaded != [] do
+          IO.puts(
+            "  #{IO.ANSI.yellow()}#{MobDev.HotPush.not_reloaded_warning(not_reloaded)}" <>
+              IO.ANSI.reset()
+          )
+        end
       end
     end
   end
