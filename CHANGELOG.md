@@ -33,10 +33,13 @@
   no warning. A module that calls `erlang:load_nif/2` is now hot-loaded only
   when the app doesn't have it loaded yet. If the app has the same code it's
   left alone. If the code changed, it isn't loaded and the push prints which
-  modules need a restart and how to get one (`mix mob.deploy` has already
-  written them to the device, so restarting the app runs them). The app is
-  never restarted for you, since that would throw away the state a hot load
-  keeps.
+  modules need a restart and how to get one: after `mix mob.deploy` wrote
+  them to the device, restart the app; on a physical iPhone, or after
+  `mix mob.push` / `mix mob.watch`, deploy first. A NIF module the app never
+  had that fails to load is reported as a failure that says to run
+  `mix mob.deploy --native` (its library is not in the installed build). The
+  app is never restarted for you, since that would throw away the state a hot
+  load keeps.
 
 ### Changed
 

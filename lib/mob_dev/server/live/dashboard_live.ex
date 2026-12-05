@@ -366,6 +366,9 @@ defmodule MobDev.Server.DashboardLive do
           </span>
           <span :if={@watch_last_push != nil} class="text-xs text-zinc-500">
             last push: <%= @watch_last_push.pushed %> module(s)
+            <span :if={Map.get(@watch_last_push, :not_reloaded, []) != []} class="text-amber-500">
+              · not hot-loaded (restart needed): <%= Enum.map_join(@watch_last_push.not_reloaded, ", ", &inspect/1) %>
+            </span>
             · <%= Calendar.strftime(@watch_last_push.at, "%H:%M:%S") %>
           </span>
         </div>

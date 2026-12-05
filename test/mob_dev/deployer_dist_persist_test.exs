@@ -64,4 +64,23 @@ defmodule MobDev.DeployerDistPersistTest do
       assert Deployer.dist_outcome(d, {:skipped, "not installed"}) == {:ok, d}
     end
   end
+
+  # MOB-448: what a changed NIF module that wasn't hot-loaded needs depends on
+  # whether this deploy wrote the BEAMs.
+  describe "not_reloaded_remedy/2" do
+    test "written BEAMs: restart the app" do
+      assert Deployer.not_reloaded_remedy(device(), true) =~ "on the device; restart the app"
+    end
+
+    test "a failed or skipped write does not claim the BEAMs are on the device" do
+      remedy = Deployer.not_reloaded_remedy(device(), false)
+      refute remedy =~ "on the device;"
+      assert remedy =~ "not written to the device"
+    end
+
+    test "a physical iPhone needs a native deploy" do
+      assert Deployer.not_reloaded_remedy(device(platform: :ios, type: :physical), false) =~
+               "mix mob.deploy --native"
+    end
+  end
 end

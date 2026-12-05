@@ -488,6 +488,18 @@ defmodule MobDev.HotPushNifTest do
     """
   end
 
+  # A stub whose on_load returns load_nif's error: on a device whose native
+  # build lacks the library, the first load fails.
+  defp strict_nif_source do
+    """
+    -module(#{@nif_mod}).
+    -export([ping/0]).
+    -on_load(init/0).
+    init() -> erlang:load_nif("/nonexistent/#{@nif_mod}", 0).
+    ping() -> erlang:nif_error(nif_not_loaded).
+    """
+  end
+
   defp plain_source(version) do
     """
     -module(#{@plain_mod}).
@@ -560,6 +572,15 @@ defmodule MobDev.HotPushNifTest do
 
     assert HotPush.push_beams([node], [path]) == {1, [], []}
     assert :rpc.call(node, @nif_mod, :version, []) == 2
+  end
+
+  test "a NIF module the app never had that won't load fails with the --native remedy",
+       %{node: node, dir: dir} do
+    path = beam_file!(dir, @nif_mod, compile!(strict_nif_source()))
+
+    assert {0, [{@nif_mod, [{^node, reason}]}], []} = HotPush.push_beams([node], [path])
+    assert reason == HotPush.nif_not_in_build()
+    assert reason =~ "mix mob.deploy --native"
   end
 
   test "a module without a NIF still hot-loads", %{node: node, dir: dir} do

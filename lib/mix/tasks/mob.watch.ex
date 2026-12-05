@@ -11,6 +11,11 @@ defmodule Mix.Tasks.Mob.Watch do
   Only modules that actually changed are pushed each cycle. A device another
   `agent-device` session has claimed is skipped (see `MobDev.DeviceLeases`).
 
+  A changed NIF module (one that calls `erlang:load_nif/2`) is not loaded:
+  reloading it would leave its NIF functions raising `:nif_not_loaded`. The
+  watcher names it; `mix mob.deploy` and an app restart run it (see
+  `MobDev.HotPush`).
+
   Press Ctrl-C to stop.
 
   Options:

@@ -17,6 +17,11 @@ defmodule Mix.Tasks.Mob.Push do
   activated since the last `mix mob.deploy --native`, it warns that the
   installed app was built without it (see `MobDev.Plugin.NifActivation`).
 
+  A changed NIF module (one that calls `erlang:load_nif/2`) is not loaded:
+  reloading it would leave its NIF functions raising `:nif_not_loaded`. The
+  push names it; `mix mob.deploy` and an app restart run it (see
+  `MobDev.HotPush`).
+
   Options:
     --all      Push all modules, not just those changed since last compile
     --cookie   Use this cookie instead of the app's private one. `mob_secret`

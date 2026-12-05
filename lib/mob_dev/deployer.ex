@@ -1874,35 +1874,55 @@ defmodule MobDev.Deployer do
       # Best-effort: ignored if no screen is currently registered (nav edge
       # cases, app in background, etc.).
       :rpc.call(node, :erlang, :send, [:mob_screen, :__mob_hot_reload__])
-      result = persist_after_dist(device, beam_dirs, platform_opts)
-      warn_not_reloaded(device, not_reloaded)
+      {result, written} = persist_after_dist(device, beam_dirs, platform_opts)
+      warn_not_reloaded(not_reloaded, not_reloaded_remedy(device, written))
       result
     else
       mods = Enum.map_join(failed, ", ", fn {mod, _} -> inspect(mod) end)
-      {:error, "dist push failed for: #{mods}"}
+      {:error, "dist push failed for: #{mods}" <> nif_not_in_build_hint(failed)}
     end
+  end
+
+  # A NIF module the app never had that wouldn't load (HotPush.nif_not_in_build/0).
+  defp nif_not_in_build_hint(failed) do
+    reason = HotPush.nif_not_in_build()
+
+    if Enum.any?(failed, fn {_mod, errs} ->
+         is_list(errs) and Enum.any?(errs, &match?({_, ^reason}, &1))
+       end),
+       do: " — " <> reason,
+       else: ""
   end
 
   # Changed NIF modules HotPush left alone (MOB-448): the running app keeps the
   # old version, so say how to get the new one running.
-  defp warn_not_reloaded(_device, []), do: :ok
+  defp warn_not_reloaded([], _remedy), do: :ok
 
-  defp warn_not_reloaded(device, modules) do
+  defp warn_not_reloaded(modules, remedy) do
     IO.puts(
-      "\n    #{color(:yellow)}#{HotPush.not_reloaded_warning(modules, not_reloaded_remedy(device))}" <>
-        color(:reset)
+      "\n    #{color(:yellow)}#{HotPush.not_reloaded_warning(modules, remedy)}" <> color(:reset)
     )
   end
 
   @doc false
-  # The dist path writes the BEAMs to every persistable device, so a restart
-  # runs them; a physical iPhone gets them only from a native deploy.
-  @spec not_reloaded_remedy(Device.t()) :: String.t()
-  def not_reloaded_remedy(device) do
-    if persistable?(device),
-      do:
-        "The new BEAMs are on the device; restart the app to run them (`mix mob.connect` restarts it).",
-      else: "Run `mix mob.deploy --native` to install and run them."
+  # `written`: whether the dist path wrote this run's BEAMs to the device. Then
+  # a restart runs them; a physical iPhone gets them only from a native
+  # deploy; anywhere else the write failed or was skipped, so they still have
+  # to be written.
+  @spec not_reloaded_remedy(Device.t(), boolean()) :: String.t()
+  def not_reloaded_remedy(device, written) do
+    cond do
+      written ->
+        "The new BEAMs are on the device; restart the app to run them " <>
+          "(`mix mob.connect` restarts it)."
+
+      not persistable?(device) ->
+        "Run `mix mob.deploy --native` to install and run them."
+
+      true ->
+        "They were not written to the device: deploy again, then restart the app " <>
+          "(`mix mob.connect` restarts it)."
+    end
   end
 
   # The hot load is the latency win; the file write is what makes it survive.
@@ -1916,6 +1936,7 @@ defmodule MobDev.Deployer do
   #
   # `restart: false` because the modules are already live: restarting here
   # would throw away the state the hot load exists to preserve.
+  # Returns the deploy result and whether the BEAMs were written.
   defp persist_after_dist(device, beam_dirs, platform_opts) do
     if persistable?(device) do
       opts = Keyword.put(platform_opts, :restart, false)
@@ -1926,10 +1947,10 @@ defmodule MobDev.Deployer do
           :ios -> deploy_ios(device, beam_dirs, opts)
         end
 
-      dist_outcome(device, result)
+      {dist_outcome(device, result), match?({:ok, _}, result)}
     else
       warn_hot_load_only(device)
-      {:ok, device}
+      {{:ok, device}, false}
     end
   end
 

@@ -27,7 +27,19 @@ defmodule MobDev.HotPush do
   @type push_result :: {non_neg_integer(), [{module(), term()}], [module()]}
 
   @hot_load_only_remedy "Run `mix mob.deploy` to write them to the device, then " <>
-                          "restart the app (`mix mob.connect` restarts it)."
+                          "restart the app (`mix mob.connect` restarts it); on a " <>
+                          "physical iPhone run `mix mob.deploy --native`."
+
+  @doc """
+  The failure reason for a NIF module the app never had and that won't load:
+  its native library is not in the installed build (typically a plugin
+  activated since the last native build), so only a native deploy helps.
+  """
+  @spec nif_not_in_build() :: String.t()
+  def nif_not_in_build,
+    do:
+      "its NIF is not in the app's native build (a plugin activated since the " <>
+        "last `mix mob.deploy --native`?); run `mix mob.deploy --native`"
 
   alias MobDev.{Device, DeviceLeases, DistCookie, Tunnel}
   alias MobDev.Discovery.{Android, IOS}
@@ -683,7 +695,7 @@ defmodule MobDev.HotPush do
   # swap it (moduledoc).
   defp load_on_node(node, module, fname, binary, true = _nif?) do
     case loaded_md5(node, module) do
-      :not_loaded -> load_binary(node, module, fname, binary)
+      :not_loaded -> first_nif_load(node, module, fname, binary)
       {:loaded, md5} -> if md5 == beam_md5(binary), do: :unchanged, else: :not_reloaded
       {:error, _} = error -> error
     end
@@ -692,6 +704,15 @@ defmodule MobDev.HotPush do
   defp beam_md5(binary) do
     {:ok, {_module, md5}} = :beam_lib.md5(binary)
     md5
+  end
+
+  # The app never had the module, so a failed on_load leaves no old version
+  # running: the library is missing from the native build.
+  defp first_nif_load(node, module, fname, binary) do
+    case load_binary(node, module, fname, binary) do
+      :not_reloaded -> {:error, nif_not_in_build()}
+      other -> other
+    end
   end
 
   defp load_binary(node, module, fname, binary) do
