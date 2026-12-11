@@ -445,6 +445,103 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntimeTest do
     end
   end
 
+  describe "advisories for OTP libs the release strips" do
+    # A dependency that needs inets, as req or tzdata would make an app do.
+    @needs_inets ~w(kernel stdlib needs_inets)
+
+    test "a stripped lib's advisory is a note, not a finding", %{tmp_dir: dir} do
+      cache = Path.join(dir, "cache")
+      stripping_runtime(cache, :android)
+
+      result = run_with_feeds(dir, cache, otp_feed(), runtime_apps: ~w(kernel stdlib))
+      ids = Enum.map(result.findings, & &1.id)
+
+      refute "CVE-2026-90001" in ids
+      refute "CVE-2026-90002" in ids
+      assert "CVE-2026-90003" in ids
+
+      assert Enum.any?(
+               result.notes,
+               &(&1 =~ "snmp 5.20.6: not shipped, CVE-2026-90001 (high)" and &1 =~ "android")
+             )
+
+      assert Enum.any?(result.notes, &(&1 =~ "inets 9.3: not shipped, CVE-2026-90002 (medium)"))
+
+      assert Enum.any?(
+               result.notes,
+               &(&1 =~ "1 of 3 erlang/otp security advisories apply to what the release ships" and
+                   &1 =~ "2 more to OTP libs it strips")
+             )
+    end
+
+    test "a kept lib's advisory stays a finding", %{tmp_dir: dir} do
+      cache = Path.join(dir, "cache")
+      path = stripping_runtime(cache, :android)
+      write_app(path, "needs_inets", "1.0", [:kernel, :stdlib, :inets])
+
+      result = run_with_feeds(dir, cache, otp_feed(), runtime_apps: @needs_inets)
+
+      assert [%Finding{package: "otp/inets", version: "9.3", severity: :medium}] =
+               Enum.filter(result.findings, &(&1.id == "CVE-2026-90002"))
+
+      refute Enum.any?(result.notes, &(&1 =~ "inets 9.3: not shipped"))
+      assert Enum.any?(result.notes, &(&1 =~ "snmp 5.20.6: not shipped"))
+    end
+
+    test "android_strip_extra_prefixes is honoured", %{tmp_dir: dir} do
+      cache = Path.join(dir, "cache")
+      stripping_runtime(cache, :android)
+
+      result =
+        run_with_feeds(dir, cache, otp_feed(),
+          runtime_apps: ~w(kernel stdlib ssl),
+          mob_config: [android_strip_extra_prefixes: [:ssl]]
+        )
+
+      refute Enum.any?(result.findings, &(&1.id == "CVE-2026-90003"))
+      assert Enum.any?(result.notes, &(&1 =~ "ssl 11.7: not shipped, CVE-2026-90003"))
+    end
+
+    test "an advisory stays a finding while another platform's release ships the lib",
+         %{tmp_dir: dir} do
+      cache = Path.join(dir, "cache")
+      stripping_runtime(cache, :android)
+      stripping_runtime(cache, :ios_sim)
+
+      result =
+        run_with_feeds(dir, cache, otp_feed(),
+          runtime_apps: ~w(kernel stdlib ssl),
+          mob_config: [android_strip_extra_prefixes: [:ssl]]
+        )
+
+      assert [%Finding{} = ssl] = Enum.filter(result.findings, &(&1.id == "CVE-2026-90003"))
+      assert ssl.description =~ "for: ios_sim."
+      refute Enum.any?(result.notes, &(&1 =~ "ssl 11.7: not shipped"))
+    end
+
+    test "when the release can't be worked out, every advisory stays a finding",
+         %{tmp_dir: dir} do
+      cache = Path.join(dir, "cache")
+      stripping_runtime(cache, :android)
+
+      result =
+        run_with_feeds(dir, cache, otp_feed(),
+          runtime_apps: ~w(kernel stdlib),
+          mob_config: [android_strip_extra_prefixes: :ssl]
+        )
+
+      ids = Enum.map(result.findings, & &1.id)
+      assert "CVE-2026-90001" in ids
+      assert "CVE-2026-90002" in ids
+
+      assert Enum.any?(
+               result.notes,
+               &(&1 =~ "⚠ OTP advisories are reported for every lib of the runtime" and
+                   &1 =~ "android release")
+             )
+    end
+  end
+
   describe "SQLite CVEs" do
     @sqlite_ids_after_3_45 ~w(CVE-2025-29087 CVE-2025-29088 CVE-2025-3277 CVE-2025-52099
                               CVE-2025-6965 CVE-2025-70873 CVE-2025-7709 CVE-2026-11822
@@ -532,6 +629,70 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntimeTest do
   end
 
   # The 5c9c69fc runtime as cached: OTP 29.0, ssl 11.7, OpenSSL 3.4.0.
+  # The active runtime with OTP libs a release strips by default (snmp, inets)
+  # next to one it keeps (ssl).
+  defp stripping_runtime(cache, platform) do
+    build_tarball(cache, platform, real_hash(),
+      openssl: "3.4.0",
+      otp: "29.0",
+      apps: [
+        {"kernel", "11.0"},
+        {"stdlib", "8.0"},
+        {"ssl", "11.7"},
+        {"snmp", "5.20.6"},
+        {"inets", "9.3"}
+      ]
+    )
+  end
+
+  defp write_app(tarball, name, vsn, applications) do
+    ebin = Path.join([tarball, "lib", "#{name}-#{vsn}", "ebin"])
+    File.mkdir_p!(ebin)
+
+    app =
+      {:application, String.to_atom(name),
+       [vsn: String.to_charlist(vsn), applications: applications]}
+
+    File.write!(Path.join(ebin, "#{name}.app"), :io_lib.format(~c"~p.~n", [app]))
+  end
+
+  # erlang/otp advisories for snmp (high), inets (medium) and ssl (high),
+  # each affecting the stripping_runtime's version. Other feeds are down.
+  defp otp_feed do
+    advisories =
+      [
+        {"CVE-2026-90001", "high", "snmp", ">= 5.0", "5.20.7"},
+        {"CVE-2026-90002", "medium", "inets", ">= 9.0", "9.3.1"},
+        {"CVE-2026-90003", "high", "ssl", ">= 11.0", "11.7.9"}
+      ]
+      |> Enum.with_index()
+      |> Enum.map(fn {{cve, severity, app, range, patched}, i} ->
+        %{
+          "ghsa_id" => "GHSA-test-0000-000#{i}",
+          "cve_id" => cve,
+          "html_url" =>
+            "https://github.com/erlang/otp/security/advisories/GHSA-test-0000-000#{i}",
+          "summary" => "#{app} test advisory",
+          "severity" => severity,
+          "state" => "published",
+          "withdrawn_at" => nil,
+          "vulnerabilities" => [
+            %{
+              "package" => %{"ecosystem" => "otp", "name" => app},
+              "vulnerable_version_range" => range,
+              "patched_versions" => patched
+            }
+          ]
+        }
+      end)
+      |> Jason.encode!()
+
+    fn
+      "https://api.github.com/repos/erlang/otp/" <> _, _ -> {:ok, 200, [], advisories}
+      _url, _ -> {:ok, 404, [], "Not Found"}
+    end
+  end
+
   defp runtime_29_0(cache, platform, hash) do
     build_tarball(cache, platform, hash,
       openssl: "3.4.0",
@@ -569,16 +730,21 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntimeTest do
     run_with_feeds(dir, cache, fn _url, _headers -> {:error, :nxdomain} end, extra)
   end
 
+  # `extra` comes first so a test overrides the defaults. The release's
+  # runtime apps default to what every app ships, not mob_dev's own build.
   defp run_with_feeds(dir, cache, http_get, extra \\ []) do
     BundledRuntime.run(
-      [
-        project_root: dir,
-        cache_dir: cache,
-        advisory_cache_dir: Path.join(dir, "advisories"),
-        advisory_http_get: http_get,
-        github_token: nil,
-        today: ~D[2026-10-22]
-      ] ++ extra
+      extra ++
+        [
+          project_root: dir,
+          cache_dir: cache,
+          advisory_cache_dir: Path.join(dir, "advisories"),
+          advisory_http_get: http_get,
+          github_token: nil,
+          today: ~D[2026-10-22],
+          runtime_apps: ~w(kernel stdlib elixir logger crypto public_key ssl),
+          mob_config: []
+        ]
     )
   end
 

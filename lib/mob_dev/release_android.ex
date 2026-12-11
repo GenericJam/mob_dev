@@ -261,17 +261,11 @@ defmodule MobDev.ReleaseAndroid do
     end
   end
 
+  # The same closure `mix mob.security_scan` works out for the Android
+  # release (MobDev.OtpReleaseLibs.release_stripped/3).
   defp staged_runtime_closure(staging, runtime_libs, exclude) do
-    bundled = MobDev.OtpAudit.bundled_runtime_libs()
-
-    available_optional =
-      runtime_libs
-      |> MapSet.union(bundled)
-      |> keep_nx_eigen_companion()
-
-    MobDev.OtpRequiredApps.closure(staging, keep_nx_eigen_companion(runtime_libs),
-      exclude_optional_apps: exclude,
-      available_optional_apps: available_optional
+    MobDev.OtpReleaseLibs.required(:android, staging, keep_nx_eigen_companion(runtime_libs),
+      exclude_optional_apps: exclude
     )
   end
 

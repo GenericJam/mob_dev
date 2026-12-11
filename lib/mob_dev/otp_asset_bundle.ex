@@ -32,6 +32,7 @@ defmodule MobDev.OtpAssetBundle do
 
   1. **Whole OTP libs the framework doesn't use** — `megaco`, `runtime_tools`,
      `wx`, `observer`, `debugger`, etc. These are dead weight in a Mob app.
+     The list and its precedence rules are `MobDev.OtpReleaseLibs`'.
      A lib in that list is kept when the app needs it: anything in the
      `:required_apps` closure (`MobDev.OtpRequiredApps`). Stripping a lib a
      shipped app lists in its `.app` makes starting that app fail on the
@@ -58,12 +59,6 @@ defmodule MobDev.OtpAssetBundle do
   they're loaded by the BEAM at runtime via `dlopen()`, which works fine from
   app data dir on Android (only `execve()` is blocked).
   """
-
-  @stripped_lib_prefixes ~w(
-    megaco runtime_tools erl_interface os_mon wx et eunit
-    observer debugger diameter edoc tools snmp dialyzer
-    syntax_tools parsetools xmerl reltool inets ftp tftp
-  )
 
   @doc """
   Builds the OTP asset zip from `source_otp_tree` into `target_zip_path`.
@@ -116,11 +111,11 @@ defmodule MobDev.OtpAssetBundle do
   end
 
   @doc """
-  Returns the list of OTP lib name prefixes that are stripped by default.
-  Public so tests can assert the policy without re-importing the module-private list.
+  Returns the list of OTP lib name prefixes that are stripped by default:
+  `MobDev.OtpReleaseLibs.default_stripped(:android)`.
   """
   @spec default_stripped_prefixes() :: [String.t()]
-  def default_stripped_prefixes, do: @stripped_lib_prefixes
+  def default_stripped_prefixes, do: MobDev.OtpReleaseLibs.default_stripped(:android)
 
   defp check_source(path) do
     cond do
@@ -268,20 +263,20 @@ defmodule MobDev.OtpAssetBundle do
   end
 
   # Returns {prefixes to strip, default prefixes kept because the app needs
-  # them}. Precedence, low to high: the default list, minus the app's required
-  # closure, plus :strip_extra_prefixes, minus :keep_prefixes.
+  # them}: MobDev.OtpReleaseLibs.strip_set/3, which the iOS release and
+  # `mix mob.security_scan` use too.
   defp compute_strip_set(staging, opts) do
-    extra = opts |> Keyword.get(:strip_extra_prefixes, []) |> Enum.map(&to_string/1)
-    keep = opts |> Keyword.get(:keep_prefixes, []) |> Enum.map(&to_string/1)
-
     required =
       case Keyword.fetch(opts, :required_closure) do
-        {:ok, closure} -> MapSet.new(closure, &to_string/1)
+        {:ok, closure} -> closure
         :error -> MobDev.OtpRequiredApps.closure(staging, Keyword.get(opts, :required_apps, []))
       end
 
-    {kept_required, defaults} = Enum.split_with(@stripped_lib_prefixes, &(&1 in required))
-    {(defaults ++ extra) -- keep, kept_required -- extra}
+    MobDev.OtpReleaseLibs.strip_set(
+      :android,
+      required,
+      Keyword.take(opts, [:strip_extra_prefixes, :keep_prefixes])
+    )
   end
 
   defp strip_otp_libs(staging, prefixes) do

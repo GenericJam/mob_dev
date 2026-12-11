@@ -1,3 +1,24 @@
+## [Unreleased]
+
+### Changed
+
+- **`mix mob.security_scan` reports OTP advisories only for the libs a
+  release ships.** The `bundled_runtime` layer matched erlang/otp advisories
+  against every lib of the cached runtime, so an app was flagged (and
+  `mix mob.release --security-gate` blocked) for `snmp`, `inets` or `xmerl`,
+  which the release strips. An advisory for a lib the platform's release
+  strips is now a note (`snmp 5.20.6: not shipped, CVE-…`), and stays a
+  finding while any platform ships the lib. The strip set is worked out as
+  the release does: the default list, minus the libs the app needs (read
+  from the current Mix env's build), plus `android_strip_extra_prefixes` on
+  Android. Not compiled for that env, the scan filters nothing and says so.
+- **One strip list per platform, shared.** `MobDev.OtpReleaseLibs` holds
+  the OTP libs the Android and iOS releases strip and the precedence rules;
+  `MobDev.OtpAssetBundle`, the iOS release script and the scan use it. The
+  generated `release_device.sh` gets the names to strip in
+  `MOB_SLIM_STRIP_LIBS` instead of carrying its own list and reading
+  `MOB_SLIM_KEEP_LIBS`.
+
 ## [0.7.40] - 2026-12-04
 
 ### Added

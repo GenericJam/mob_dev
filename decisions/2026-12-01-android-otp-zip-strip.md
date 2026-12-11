@@ -62,3 +62,7 @@ the result stable. That helper retains the host's
 Android result still depended on the host. The original Consequences section
 also stated that stack traces lose line-level debug info; `Line` is retained
 and `Dbgi` is what is dropped. The text above replaces both claims.
+
+Update 2026-12-11: the iOS release still slims in `release_device.sh`, but
+the names it strips now come from `MobDev.OtpReleaseLibs`, as Android's do
+(`decisions/2026-12-11-scan-reports-what-the-release-ships.md`).
