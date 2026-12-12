@@ -8,6 +8,29 @@ defmodule MobDev.Paths do
   """
 
   @doc """
+  Root of Mob's download cache (OTP tarballs, MLX, Python, plugin prebuilts).
+
+  `MOB_CACHE_DIR` if set and non-empty, else `~/.mob/cache`. The result is
+  normalised to forward slashes: on Windows `HOME`/`MOB_CACHE_DIR` usually
+  hold `C:\\Users\\...`, and `Path.wildcard/1` treats `\\` as an escape, so
+  globbing for `erts-*` under an unnormalised root matches nothing.
+  """
+  @spec cache_root() :: String.t()
+  def cache_root do
+    case System.get_env("MOB_CACHE_DIR") do
+      dir when dir in [nil, ""] -> Path.join([System.user_home!(), ".mob", "cache"])
+      dir -> dir
+    end
+    |> normalize_dir(:os.type())
+  end
+
+  @doc false
+  # Public for testability: lets tests exercise the Windows branch on any host.
+  @spec normalize_dir(String.t(), {atom(), atom()}) :: String.t()
+  def normalize_dir(dir, {:win32, _}), do: dir |> String.replace("\\", "/") |> Path.expand()
+  def normalize_dir(dir, _os), do: Path.expand(dir)
+
+  @doc """
   Returns the directory where the iOS simulator's OTP runtime lives.
 
   Resolution order:

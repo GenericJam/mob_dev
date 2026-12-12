@@ -100,7 +100,7 @@ defmodule Mix.Tasks.Mob.AuditOtp do
   defp resolve_root(nil) do
     candidates =
       Path.wildcard("_build/mob_release/*.app/otp") ++
-        Path.wildcard(Path.expand("~/.mob/cache/otp-ios-device-*"))
+        Path.wildcard(Path.join(MobDev.Paths.cache_root(), "otp-ios-device-*"))
 
     case Enum.find(candidates, &File.dir?/1) do
       nil ->

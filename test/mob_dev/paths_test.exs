@@ -87,4 +87,45 @@ defmodule MobDev.PathsTest do
       assert Paths.sim_runtime_dir(project_dir: project) == Paths.default_runtime_dir()
     end
   end
+
+  describe "cache_root/0" do
+    setup do
+      prev = System.get_env("MOB_CACHE_DIR")
+
+      on_exit(fn ->
+        if prev,
+          do: System.put_env("MOB_CACHE_DIR", prev),
+          else: System.delete_env("MOB_CACHE_DIR")
+      end)
+
+      :ok
+    end
+
+    test "honours MOB_CACHE_DIR, expanded" do
+      System.put_env("MOB_CACHE_DIR", "/tmp/mob_cache/../mob_cache2")
+      assert Paths.cache_root() == "/tmp/mob_cache2"
+    end
+
+    test "falls back to ~/.mob/cache when MOB_CACHE_DIR is unset or empty" do
+      System.put_env("MOB_CACHE_DIR", "")
+      assert Paths.cache_root() == Path.join([System.user_home!(), ".mob", "cache"])
+    end
+  end
+
+  describe "normalize_dir/2 on Windows (GenericJam/mob#306)" do
+    test "backslash separators become forward slashes so Path.wildcard can glob under them" do
+      tmp = Path.join(System.tmp_dir!(), "mob_win_cache_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(Path.join([tmp, "otp-android-x", "erts-17.1.1"]))
+      on_exit(fn -> File.rm_rf!(tmp) end)
+
+      windows_style = String.replace(tmp, "/", "\\")
+      root = Paths.normalize_dir(windows_style, {:win32, :nt})
+
+      refute root =~ "\\"
+      assert [erts] = Path.wildcard(Path.join([root, "otp-android-x", "erts-*"]))
+      assert Path.basename(erts) == "erts-17.1.1"
+      # The unnormalised path globs nothing — the bug the reporter hit.
+      assert Path.wildcard(Path.join([windows_style, "otp-android-x", "erts-*"])) == []
+    end
+  end
 end

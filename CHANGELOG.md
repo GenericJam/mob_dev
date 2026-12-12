@@ -1,3 +1,13 @@
+## Unreleased
+
+### Fixed
+
+- Windows: `mix mob.install` failed with "OTP extraction produced no erts-*
+  directory" because the cache path built from `HOME` kept backslashes, which
+  `Path.wildcard/1` treats as escapes. All cache paths now go through
+  `MobDev.Paths.cache_root/0`, which honours `MOB_CACHE_DIR` and normalises to
+  forward slashes (GenericJam/mob#306).
+
 ## [0.7.40] - 2026-12-04
 
 ### Added
