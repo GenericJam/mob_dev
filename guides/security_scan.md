@@ -76,9 +76,13 @@ function (`MobDev.OtpReleaseLibs`), for each cached runtime:
   without following the optional apps named in `exclude_optional_apps`.
 
 Scan in the Mix env you release from (`MIX_ENV=prod mix mob.security_scan`)
-after compiling: when the project is not compiled for that env, the
-dependency set would be incomplete, so nothing is filtered and a `⚠` note
-says why. An advisory stays a finding while any platform's release ships
+after compiling (`mix mob.release --security-gate` compiles first). When the
+build may not be the one the release makes (not compiled for that env, older
+than `mix.exs` or the config files, a runtime dependency not compiled), the
+dependency set could be incomplete, so nothing is filtered and a `⚠` note
+says why; likewise when `--project-root` names another directory than the
+current Mix project, whose build and `mob.exs` the strip set comes from.
+An advisory stays a finding while any platform's release ships
 the lib. A release built with `--no-slim` strips nothing; its
 stripped-lib advisories apply in full. ERTS and OpenSSL always ship.
 

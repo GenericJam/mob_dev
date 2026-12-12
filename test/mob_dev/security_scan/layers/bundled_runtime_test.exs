@@ -540,6 +540,35 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntimeTest do
                    &1 =~ "android release")
              )
     end
+
+    test "a scan of another project than the current Mix project filters nothing",
+         %{tmp_dir: dir} do
+      cache = Path.join(dir, "cache")
+      stripping_runtime(cache, :android)
+
+      # No :runtime_apps or :mob_config: the strip set would come from the
+      # current Mix project's build and mob.exs, which are not dir's.
+      result =
+        BundledRuntime.run(
+          project_root: dir,
+          cache_dir: cache,
+          advisory_cache_dir: Path.join(dir, "advisories"),
+          advisory_http_get: otp_feed(),
+          github_token: nil,
+          today: ~D[2026-10-22]
+        )
+
+      ids = Enum.map(result.findings, & &1.id)
+      assert "CVE-2026-90001" in ids
+      assert "CVE-2026-90002" in ids
+      refute Enum.any?(result.notes, &(&1 =~ "not shipped"))
+
+      assert Enum.any?(
+               result.notes,
+               &(&1 =~ "⚠ OTP advisories are reported for every lib of the runtime" and
+                   &1 =~ "#{dir} is not the current Mix project")
+             )
+    end
   end
 
   describe "SQLite CVEs" do

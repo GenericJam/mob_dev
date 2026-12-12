@@ -11,7 +11,11 @@
   finding while any platform ships the lib. The strip set is worked out as
   the release does: the default list, minus the libs the app needs (read
   from the current Mix env's build), plus `android_strip_extra_prefixes` on
-  Android. Not compiled for that env, the scan filters nothing and says so.
+  Android. When that build may be stale (not compiled for that env, older
+  than mix.exs or the config, a runtime dependency not compiled) or the
+  scan's `--project-root` is not the current Mix project, the scan filters
+  nothing and says so in a `⚠` note. `mix mob.release --security-gate` now
+  compiles before it scans, so the gate reads the build it releases.
 - **One strip list per platform, shared.** `MobDev.OtpReleaseLibs` holds
   the OTP libs the Android and iOS releases strip and the precedence rules;
   `MobDev.OtpAssetBundle`, the iOS release script and the scan use it. The

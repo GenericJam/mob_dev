@@ -47,11 +47,40 @@ iOS release and the scan call it.
   `otp/<lib>` finding for a stripped lib becomes a note, per tarball, before
   the platforms are merged: an advisory stays a finding while any platform
   ships the lib.
-- **When the project is not compiled for the current env, nothing is
+- **When the build may not be the one the release makes, nothing is
   filtered.** The dependency set would be incomplete and a lib the release
-  keeps (`inets` for a dep that needs it) would read as stripped. The layer
-  says so in a `⚠` note. An invalid `android_strip_extra_prefixes` is the
-  same: a note, no filtering, no raise.
+  keeps (`inets` for a dep that needs it) would read as stripped: a false
+  "not shipped" is the one failure this filter must not have, so every
+  doubt keeps the findings, with a `⚠` note saying why
+  (`OtpReleaseLibs.check_build/4`). The build counts as stale when:
+  - the app's `.app` is missing;
+  - it is older than mix.exs or a Mix config file
+    (`Mix.Project.config_files/0`): the same inputs on which `mix compile`
+    rewrites or touches the `.app`, so a compile always clears it. `:inets`
+    newly added to `extra_applications` is this case. The config files
+    include the manifest Mix touches whenever it writes mix.lock, so a
+    dependency change made through Mix counts too. mix.lock's own mtime is
+    not compared: a lock rewritten with the same content leaves the `.app`
+    untouched after compiling, and the scan would then never filter;
+  - a direct runtime dependency (active in this env, not `runtime: false`)
+    has no `.app`.
+
+  mob.exs is not an input: the scan reads it as it is now, like the release.
+  An invalid `android_strip_extra_prefixes` is the same: a note, no
+  filtering, no raise.
+- **`mix mob.release --security-gate` compiles before it scans.** The
+  release compiles anyway, so compiling first costs nothing and makes the
+  scanned build exactly the one released, including after a mix.lock changed
+  outside Mix (a `git pull`), which the staleness check above cannot see.
+  The standalone `mix mob.security_scan` stays read-only (compiling would
+  also print into `--json` output) and relies on the staleness check; that
+  one case is the gap left there, and the gate closes it for releases.
+- **Only the current Mix project is filtered.** The build and mob.exs the
+  strip set comes from are the current Mix project's; with
+  `--project-root` naming another directory they would describe the wrong
+  app, so the layer keeps every finding and says so. Loading another
+  project's mob.exs and build was not done: its build would still be for
+  its own Mix env and deps, which only running Mix in that project gives.
 - **Both iOS runtimes are the iOS release's.** The simulator runtime is
   never released; counting it as unslimmed would keep every stripped-lib
   advisory as a finding on any machine with a simulator cache.

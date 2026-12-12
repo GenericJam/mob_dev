@@ -15,9 +15,10 @@ defmodule Mix.Tasks.Mob.Release do
 
   ## --security-gate
 
-  Runs the full security scan against the project (every layer:
-  Hex/Gradle/Swift dep CVEs, bundled-runtime drift and OTP/OpenSSL/SQLite CVEs, C/Kotlin/Swift
-  static analysis) **before** building or signing. If the scan
+  Compiles the project, then runs the full security scan against it
+  (every layer: Hex/Gradle/Swift dep CVEs, bundled-runtime drift and
+  OTP/OpenSSL/SQLite CVEs, C/Kotlin/Swift static analysis) **before**
+  building or signing. If the scan
   surfaces any critical/high/medium finding, the release aborts
   with a non-zero exit code — nothing is built, nothing is signed.
   Combine with the rest of your release flags as needed:
@@ -113,6 +114,10 @@ defmodule Mix.Tasks.Mob.Release do
   # the success printouts so users discover it next time.
   defp run_security_gate do
     Mix.shell().info("→ #{cyan()}--security-gate#{reset()}: running mix mob.security_scan first")
+
+    # The bundled_runtime layer reads the build to know which OTP libs the
+    # release ships; compile first so it is the build this release makes.
+    Mix.Task.run("compile")
 
     report = MobDev.SecurityScan.run([])
     counts = MobDev.SecurityScan.Report.severity_counts(report)

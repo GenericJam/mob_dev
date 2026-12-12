@@ -107,31 +107,77 @@ defmodule MobDev.OtpReleaseLibs do
   runtime at `otp_tree`, as `mix mob.release` would work them out now.
 
   Reads the project's build (`MobDev.HotPush.runtime_lib_names/1`) and
-  mob.exs. Returns `{:error, reason}` when the project is not compiled for
-  the current Mix env: the runtime dependency set would then be incomplete,
-  and a lib the release keeps could be counted as stripped.
+  mob.exs. Returns `{:error, reason}` when that build may not be the one the
+  release makes (`check_build/4`): the runtime dependency set would then be
+  incomplete, and a lib the release keeps could be counted as stripped.
 
-  Options, for tests: `:runtime_apps` instead of the project's build,
-  `:mob_config` instead of mob.exs.
+  Options:
+
+    * `:project_root` - the project being scanned. When it is not the
+      current Mix project, its build and mob.exs are not the ones this reads,
+      so the result is `{:error, reason}`.
+    * `:runtime_apps` instead of the project's build, `:mob_config` instead
+      of mob.exs (for tests).
   """
   @spec release_stripped(platform(), Path.t(), keyword()) ::
           {:ok, MapSet.t(String.t())} | {:error, String.t()}
   def release_stripped(platform, otp_tree, opts \\ []) do
-    cfg = Keyword.get_lazy(opts, :mob_config, &MobDev.Config.load_mob_config/0)
-    exclude = if platform == :android, do: HotPush.parse_exclude_optional_apps(cfg), else: []
-    extra = if platform == :android, do: android_extra(cfg), else: []
+    with :ok <- current_project(opts) do
+      cfg = Keyword.get_lazy(opts, :mob_config, &MobDev.Config.load_mob_config/0)
+      exclude = if platform == :android, do: HotPush.parse_exclude_optional_apps(cfg), else: []
+      extra = if platform == :android, do: android_extra(cfg), else: []
 
-    with {:ok, runtime_apps} <- runtime_apps(platform, exclude, opts) do
-      required = required(platform, otp_tree, runtime_apps, exclude_optional_apps: exclude)
-      {stripped, _kept} = strip_set(platform, required, strip_extra_prefixes: extra)
-      {:ok, MapSet.new(stripped)}
+      with {:ok, runtime_apps} <- runtime_apps(platform, exclude, opts) do
+        required = required(platform, otp_tree, runtime_apps, exclude_optional_apps: exclude)
+        {stripped, _kept} = strip_set(platform, required, strip_extra_prefixes: extra)
+        {:ok, MapSet.new(stripped)}
+      end
     end
   rescue
     e in Mix.Error -> {:error, Exception.message(e)}
   end
 
+  @doc """
+  Whether the build of `app` can stand for the one a release would make now:
+  `:ok`, or `{:error, reason}` naming what to run.
+
+  `app_file` is the app's `.app`. `inputs` are the files whose change makes
+  Mix rewrite it (mix.exs and `Mix.Project.config_files/0`, which include the
+  manifest Mix touches whenever it writes mix.lock); the `.app` is stale when
+  one is newer. `dep_app_files` are `{dep, path}` for the `.app` of each
+  direct runtime dependency, all of which must exist.
+  """
+  @spec check_build(String.t(), Path.t(), [Path.t()], [{String.t(), Path.t()}]) ::
+          :ok | {:error, String.t()}
+  def check_build(app, app_file, inputs, dep_app_files) do
+    env = "MIX_ENV=#{Mix.env()}"
+
+    with {:ok, built} <- mtime(app_file, "#{app} is not compiled for #{env}"),
+         :ok <- inputs_older(inputs, built, app),
+         :ok <- deps_compiled(dep_app_files, env) do
+      :ok
+    end
+  end
+
   defp android_extra(cfg),
     do: MobDev.ReleaseAndroid.strip_extra_prefixes!(cfg[:android_strip_extra_prefixes])
+
+  # The build and mob.exs read here are the current Mix project's: a scan of
+  # another directory would get this project's strip set.
+  defp current_project(opts) do
+    root = opts[:project_root]
+
+    reads_project? =
+      not (Keyword.has_key?(opts, :runtime_apps) and Keyword.has_key?(opts, :mob_config))
+
+    current = Mix.Project.project_file() && Path.dirname(Mix.Project.project_file())
+
+    cond do
+      is_nil(root) or not reads_project? -> :ok
+      current && Path.expand(root) == Path.expand(current) -> :ok
+      true -> {:error, "#{root} is not the current Mix project (#{current || "none"})"}
+    end
+  end
 
   defp runtime_apps(platform, exclude, opts) do
     case Keyword.fetch(opts, :runtime_apps) do
@@ -139,7 +185,7 @@ defmodule MobDev.OtpReleaseLibs do
         {:ok, apps}
 
       :error ->
-        with :ok <- project_compiled() do
+        with :ok <- project_built() do
           target = if platform == :android, do: :android_release, else: :ios_release
 
           {:ok,
@@ -152,12 +198,60 @@ defmodule MobDev.OtpReleaseLibs do
     end
   end
 
-  defp project_compiled do
-    app = to_string(Mix.Project.config()[:app])
-    app_file = Path.join([Mix.Project.build_path(), "lib", app, "ebin", app <> ".app"])
+  defp project_built do
+    config = Mix.Project.config()
+    app = to_string(config[:app])
+    inputs = [Mix.Project.project_file() | Mix.Project.config_files()]
+    deps = for dep <- runtime_deps(config), do: {dep, app_file(dep)}
+    check_build(app, app_file(app), inputs, deps)
+  end
 
-    if File.regular?(app_file),
-      do: :ok,
-      else: {:error, "#{app} is not compiled for MIX_ENV=#{Mix.env()} (run `mix compile`)"}
+  defp app_file(app), do: Path.join([Mix.Project.build_path(), "lib", app, "ebin", app <> ".app"])
+
+  # Direct deps active in this env and target that the runtime set can start
+  # from: not `runtime: false`, and with a `.app` to read.
+  defp runtime_deps(config) do
+    active = Mix.Project.deps_paths(depth: 1)
+
+    for dep <- Keyword.get(config, :deps, []),
+        {app, opts} <- [dep_opts(dep)],
+        Map.has_key?(active, app),
+        Keyword.get(opts, :runtime, true),
+        Keyword.get(opts, :app, true) != false,
+        Keyword.get(opts, :compile, true) != false,
+        do: to_string(app)
+  end
+
+  defp dep_opts({app, opts}) when is_list(opts), do: {app, opts}
+  defp dep_opts({app, _requirement, opts}), do: {app, opts}
+  defp dep_opts({app, _requirement}), do: {app, []}
+
+  defp mtime(path, missing) do
+    case File.stat(path, time: :posix) do
+      {:ok, %{mtime: mtime}} -> {:ok, mtime}
+      {:error, _} -> {:error, missing <> " (run `mix compile`)"}
+    end
+  end
+
+  defp inputs_older(inputs, built, app) do
+    newer =
+      Enum.find(inputs, fn input ->
+        match?({:ok, %{mtime: mtime}} when mtime > built, File.stat(input, time: :posix))
+      end)
+
+    if newer,
+      do:
+        {:error,
+         "#{app}'s build is older than #{Path.relative_to_cwd(newer)} (run `mix compile`)"},
+      else: :ok
+  end
+
+  defp deps_compiled(dep_app_files, env) do
+    Enum.reduce_while(dep_app_files, :ok, fn {dep, path}, :ok ->
+      case mtime(path, "dependency #{dep} is not compiled for #{env}") do
+        {:ok, _} -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
   end
 end

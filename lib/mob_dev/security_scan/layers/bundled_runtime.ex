@@ -379,9 +379,14 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntime do
   # The OTP libs each tarball's release strips, by tarball platform, as
   # `mix mob.release` works them out for this project
   # (MobDev.OtpReleaseLibs). A platform whose release can't be worked out is
-  # left out, so every advisory for it stays a finding.
+  # left out, so every advisory for it stays a finding: that includes a scan
+  # of another directory than the current Mix project, whose build and
+  # mob.exs are not the ones the strip set would be read from.
   defp release_strip_sets(active, opts) do
-    release_opts = Keyword.take(opts, [:runtime_apps, :mob_config])
+    release_opts =
+      opts
+      |> Keyword.take([:runtime_apps, :mob_config])
+      |> Keyword.put(:project_root, Keyword.get(opts, :project_root, File.cwd!()))
 
     {sets, errors} =
       Enum.reduce(active, {%{}, %{}}, fn {tb, _versions}, {sets, errors} ->

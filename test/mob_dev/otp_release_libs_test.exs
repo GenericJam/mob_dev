@@ -64,6 +64,18 @@ defmodule MobDev.OtpReleaseLibsTest do
       assert Enum.count(stripped, &(&1 == "megaco")) == 1
       assert kept == []
     end
+
+    test "a lib in both strip_extra_prefixes and keep_prefixes is kept" do
+      {stripped, _kept} =
+        OtpReleaseLibs.strip_set(:android, [:kernel],
+          strip_extra_prefixes: ["ssl", :snmp],
+          keep_prefixes: [:ssl, "snmp"]
+        )
+
+      refute "ssl" in stripped
+      refute "snmp" in stripped
+      assert "megaco" in stripped
+    end
   end
 
   test "release_platform/1 maps every Android ABI and both iOS runtimes" do
@@ -124,6 +136,63 @@ defmodule MobDev.OtpReleaseLibsTest do
                )
 
       assert message =~ "android_strip_extra_prefixes must be a list"
+    end
+
+    test "a scan of another directory than the current Mix project is an error",
+         %{tree: tree, tmp_dir: dir} do
+      assert {:error, message} =
+               OtpReleaseLibs.release_stripped(:android, tree, project_root: dir)
+
+      assert message =~ "#{dir} is not the current Mix project"
+    end
+  end
+
+  describe "check_build/4" do
+    setup %{tmp_dir: dir} do
+      app_file = Path.join(dir, "my_app.app")
+      mix_exs = Path.join(dir, "mix.exs")
+      dep_app = Path.join(dir, "req.app")
+      for file <- [app_file, mix_exs, dep_app], do: File.write!(file, "")
+      File.touch!(mix_exs, 1_000)
+      File.touch!(app_file, 2_000)
+      %{app_file: app_file, mix_exs: mix_exs, dep_app: dep_app}
+    end
+
+    test "a build newer than its inputs, with its deps compiled, is current", ctx do
+      assert :ok =
+               OtpReleaseLibs.check_build("my_app", ctx.app_file, [ctx.mix_exs, "absent.exs"], [
+                 {"req", ctx.dep_app}
+               ])
+    end
+
+    test "a mix.exs edited after the last compile makes the build stale", ctx do
+      # e.g. :inets just added to extra_applications: the .app doesn't list it yet.
+      File.touch!(ctx.mix_exs, 3_000)
+
+      assert {:error, message} =
+               OtpReleaseLibs.check_build("my_app", ctx.app_file, [ctx.mix_exs], [])
+
+      assert message =~ "my_app's build is older than"
+      assert message =~ "mix.exs (run `mix compile`)"
+    end
+
+    test "a missing .app is not compiled", ctx do
+      File.rm!(ctx.app_file)
+
+      assert {:error, message} =
+               OtpReleaseLibs.check_build("my_app", ctx.app_file, [ctx.mix_exs], [])
+
+      assert message =~ "my_app is not compiled for MIX_ENV="
+    end
+
+    test "a runtime dependency without its .app is not compiled", ctx do
+      assert {:error, message} =
+               OtpReleaseLibs.check_build("my_app", ctx.app_file, [ctx.mix_exs], [
+                 {"req", ctx.dep_app},
+                 {"tzdata", Path.join(Path.dirname(ctx.app_file), "tzdata.app")}
+               ])
+
+      assert message =~ "dependency tzdata is not compiled for MIX_ENV="
     end
   end
 
