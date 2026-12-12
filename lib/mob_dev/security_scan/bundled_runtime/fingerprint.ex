@@ -91,7 +91,7 @@ defmodule MobDev.SecurityScan.BundledRuntime.Fingerprint do
   """
   @spec cache_dir() :: Path.t()
   def cache_dir do
-    System.get_env("MOB_CACHE_DIR") || Path.join([System.user_home() || "/", ".mob", "cache"])
+    MobDev.Paths.cache_root()
   end
 
   @doc """

@@ -151,20 +151,7 @@ defmodule MobDev.TfliteDownloader do
   @doc false
   @spec cache_dir() :: String.t()
   def cache_dir do
-    case System.get_env("MOB_CACHE_DIR") do
-      nil ->
-        System.user_home!()
-        |> Path.join(".mob")
-        |> Path.join("cache")
-
-      "" ->
-        System.user_home!()
-        |> Path.join(".mob")
-        |> Path.join("cache")
-
-      path ->
-        path
-    end
+    MobDev.Paths.cache_root()
   end
 
   # Where `target`'s archive comes from: the pinned upstream URL (downloaded

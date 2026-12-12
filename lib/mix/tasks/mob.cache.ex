@@ -103,8 +103,7 @@ defmodule Mix.Tasks.Mob.Cache do
   @spec our_cache() :: %{name: String.t(), path: String.t(), kind: :ours}
   def our_cache do
     base =
-      System.get_env("MOB_CACHE_DIR") ||
-        Path.join([System.user_home!(), ".mob", "cache"])
+      MobDev.Paths.cache_root()
 
     %{
       name: "Mob OTP runtime cache",

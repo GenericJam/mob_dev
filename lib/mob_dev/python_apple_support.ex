@@ -161,8 +161,7 @@ defmodule MobDev.PythonAppleSupport do
   end
 
   defp cache_dir do
-    System.get_env("MOB_CACHE_DIR") ||
-      Path.join([System.get_env("HOME"), ".mob", "cache"])
+    MobDev.Paths.cache_root()
   end
 
   defp download_and_extract(dest_dir) do

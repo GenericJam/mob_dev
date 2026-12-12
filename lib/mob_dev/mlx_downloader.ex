@@ -204,8 +204,7 @@ defmodule MobDev.MLXDownloader do
   # ── Private ─────────────────────────────────────────────────────────────────
 
   defp cache_dir do
-    System.get_env("MOB_CACHE_DIR") ||
-      Path.join([System.get_env("HOME") || ".", ".mob", "cache"])
+    MobDev.Paths.cache_root()
   end
 
   defp local_tarball_dir do
