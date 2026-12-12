@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.7.41] - 2026-12-12
 
 ### Changed
 
@@ -15,7 +15,9 @@
   than mix.exs or the config, a runtime dependency not compiled) or the
   scan's `--project-root` is not the current Mix project, the scan filters
   nothing and says so in a `⚠` note. `mix mob.release --security-gate` now
-  compiles before it scans, so the gate reads the build it releases.
+  compiles before it scans, so the gate reads the build it releases. With
+  `exclude_optional_apps` set, `--json` output stays pure JSON (the release's
+  exclusion notices are not printed by the scan). (#206, @jeanparpaillon)
 - **One strip list per platform, shared.** `MobDev.OtpReleaseLibs` holds
   the OTP libs the Android and iOS releases strip and the precedence rules;
   `MobDev.OtpAssetBundle`, the iOS release script and the scan use it. The
@@ -25,11 +27,13 @@
 
 ### Fixed
 
-- Windows: `mix mob.install` failed with "OTP extraction produced no erts-*
-  directory" because the cache path built from `HOME` kept backslashes, which
-  `Path.wildcard/1` treats as escapes. All cache paths now go through
-  `MobDev.Paths.cache_root/0`, which honours `MOB_CACHE_DIR` and normalises to
-  forward slashes (GenericJam/mob#306).
+- **Windows: `mix mob.install` finds the OTP runtime it just extracted.** It
+  failed with "OTP extraction produced no erts-* directory" because the cache
+  path built from `HOME` kept its backslashes, which `Path.wildcard/1` treats as
+  escapes. Every cache path now goes through `MobDev.Paths.cache_root/0`, which
+  honours `MOB_CACHE_DIR` and normalises to forward slashes. A relative
+  `MOB_CACHE_DIR` is now expanded against the current directory.
+  (GenericJam/mob#306)
 
 ## [0.7.40] - 2026-12-04
 
