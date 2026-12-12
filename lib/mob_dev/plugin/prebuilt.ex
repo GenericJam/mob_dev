@@ -349,7 +349,6 @@ defmodule MobDev.Plugin.Prebuilt do
   end
 
   defp cache_root do
-    System.get_env("MOB_CACHE_DIR") ||
-      Path.join([System.get_env("HOME") || ".", ".mob", "cache"])
+    MobDev.Paths.cache_root()
   end
 end

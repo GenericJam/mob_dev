@@ -212,11 +212,7 @@ defmodule MobDev.OtpDownloader do
   end
 
   defp cache_dir(name) do
-    base =
-      System.get_env("MOB_CACHE_DIR") ||
-        Path.join([System.get_env("HOME"), ".mob", "cache"])
-
-    Path.join(base, name)
+    Path.join(MobDev.Paths.cache_root(), name)
   end
 
   defp download_and_extract(name, dest_dir) do
