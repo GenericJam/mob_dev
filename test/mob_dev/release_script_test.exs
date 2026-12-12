@@ -338,47 +338,23 @@ defmodule MobDev.ReleaseScriptTest do
       assert sh =~ ~r|find "\$OTP_BUNDLE/\$ERTS_VSN/bin" -type f -delete|
     end
 
-    test "drops unused OTP libs the framework doesn't need", %{sh: sh} do
+    test "drops the OTP libs release.ex names in MOB_SLIM_STRIP_LIBS", %{sh: sh} do
       # The strip is a `for prefix in <names>; do rm -rf
-      # "$OTP_BUNDLE/lib/$prefix-"* ; done` loop, so each prefix appears
-      # in the loop's word list rather than spelled out per line. Locate
-      # the loop and assert the prefixes are in its head.
+      # "$OTP_BUNDLE/lib/$prefix-"* ; done` loop over the names release.ex
+      # computes with MobDev.OtpReleaseLibs (the list `mix mob.security_scan`
+      # uses too), so the script carries no list of its own. The list itself
+      # (ssh in, compiler out...) is pinned in otp_release_libs_test.exs.
       [_, after_for] = String.split(sh, "for prefix in ", parts: 2)
       [loop_head, _] = String.split(after_for, "; do", parts: 2)
 
-      # If apps emerge that DO need one of these, drop it from the strip
-      # set in lib/mob_dev/release.ex AND from this test list.
-      #
-      # `ssh` stripped 2026-05-06 — empirical snapshot from a running
-      # pigeon iOS-sim build showed 0 of 43 ssh modules ever loaded.
-      # No mob app should need a runtime SSH client/server.
-      for prefix <- ~w(megaco runtime_tools erl_interface os_mon wx et eunit
-                       observer debugger diameter edoc tools snmp dialyzer
-                       syntax_tools parsetools xmerl reltool inets ftp tftp
-                       ssh) do
-        assert loop_head =~ prefix,
-               "expected the OTP-strip loop to drop #{prefix}-* libs"
-      end
+      assert loop_head == "${MOB_SLIM_STRIP_LIBS:-}"
+      refute sh =~ "MOB_SLIM_KEEP_LIBS"
 
       # And the body of the loop should actually rm under $OTP_BUNDLE/lib.
       # The loop body lives inside a `bash -c '...'` invocation (so each step
       # gets a [SLIM:tag] size delta), which means $OTP_BUNDLE is unquoted out
       # of the single-quoted heredoc — match either form.
       assert sh =~ ~r/rm -rf "(?:'")?\$OTP_BUNDLE(?:"')?\/lib\/\$prefix-"/
-    end
-
-    test "does NOT strip compiler — Ecto.Migrator needs it at runtime", %{sh: sh} do
-      # Regression guard for the 2026-05-21 TestFlight crash: stripping
-      # compiler-* removed :compiler, which Ecto.Migrator requires to
-      # Code.compile_file the .exs migrations. The BEAM crashed during
-      # boot with {:badmatch, {:error, :enoent, :"compiler.app"}} before
-      # the first screen rendered — splash spinner forever.
-      [_, after_for] = String.split(sh, "for prefix in ", parts: 2)
-      [loop_head, _] = String.split(after_for, "; do", parts: 2)
-
-      refute loop_head =~ ~r/\bcompiler\b/,
-             "compiler must NOT be in the OTP-strip loop — Ecto.Migrator " <>
-               "compiles .exs migrations at runtime and needs :compiler"
     end
   end
 

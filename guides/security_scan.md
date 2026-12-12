@@ -51,6 +51,41 @@ is cached in `advisories/` under `$MOB_CACHE_DIR` (default
 `~/.mob/cache`) for 24 hours, and a cached
 copy is used (flagged stale) when the network is unavailable.
 
+### Only what the release ships
+
+An OTP advisory counts only for a lib the release ships. `mix mob.release`
+strips whole OTP libs no Mob app uses (`snmp`, `inets`, `xmerl`, `megaco`,
+…) unless the app needs them, so an advisory for one of those is a note,
+not a finding:
+
+```
+    snmp 5.20.6: not shipped, CVE-2026-12345 (high) — stripped for android, android_arm32, android_x86_64
+```
+
+The layer works the strip set out the way the release does, with the same
+function (`MobDev.OtpReleaseLibs`), for each cached runtime:
+
+- the platform's default list: Android's, or iOS's, which also strips
+  `common_test`, `mnesia`, `eldap`, `odbc` and `ssh`. Both iOS runtimes
+  (device and simulator) count as the iOS release's;
+- minus every lib the app needs: its runtime dependencies, read from the
+  current Mix env's build, and what their `.app` files require,
+  transitively. A dependency that requires `inets` brings its advisories
+  back;
+- on Android, plus `mob.exs`'s `android_strip_extra_prefixes`, and
+  without following the optional apps named in `exclude_optional_apps`.
+
+Scan in the Mix env you release from (`MIX_ENV=prod mix mob.security_scan`)
+after compiling (`mix mob.release --security-gate` compiles first). When the
+build may not be the one the release makes (not compiled for that env, older
+than `mix.exs` or the config files, a runtime dependency not compiled), the
+dependency set could be incomplete, so nothing is filtered and a `⚠` note
+says why; likewise when `--project-root` names another directory than the
+current Mix project, whose build and `mob.exs` the strip set comes from.
+An advisory stays a finding while any platform's release ships
+the lib. A release built with `--no-slim` strips nothing; its
+stripped-lib advisories apply in full. ERTS and OpenSSL always ship.
+
 ---
 
 ## One-time setup

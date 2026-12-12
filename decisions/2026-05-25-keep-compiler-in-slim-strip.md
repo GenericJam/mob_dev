@@ -24,3 +24,8 @@ the device runtime.
 - Documented inline at the strip list so it isn't "re-optimized" away later.
 - Apps that don't compile code at runtime carry compiler unnecessarily — minor,
   and not worth a per-app flag for the size saved.
+
+Update 2026-12-11: the iOS strip list moved out of `release.ex` into
+`MobDev.OtpReleaseLibs` (`decisions/2026-12-11-scan-reports-what-the-release-ships.md`);
+`compiler` is still not in it, and `test/mob_dev/otp_release_libs_test.exs`
+pins that for both releases.

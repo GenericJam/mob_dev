@@ -543,7 +543,9 @@ matches what it found against upstream advisories:
 
 - **Erlang/OTP** — the [erlang/otp GitHub security advisories](https://github.com/erlang/otp/security/advisories),
   compared per application (`ssl`, `public_key`, `erts`, …) against the
-  `lib/<app>-<vsn>` directories in the tarball.
+  `lib/<app>-<vsn>` directories in the tarball. An advisory for an OTP lib
+  the release strips (`snmp`, `inets`, …, unless the app needs it) is a
+  note, not a finding ([details](guides/security_scan.md#only-what-the-release-ships)).
 - **OpenSSL** — the branch's page on [openssl-library.org](https://openssl-library.org/news/vulnerabilities/)
   ("Affected: from X before Y"), and the branch end-of-life date from
   [endoflife.date](https://endoflife.date/openssl). A branch past EOL is a

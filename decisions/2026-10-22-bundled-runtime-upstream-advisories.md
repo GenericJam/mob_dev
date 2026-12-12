@@ -86,3 +86,9 @@ it, `--security-gate` prints every ⚠ note above its "security scan clean" line
   "advisory page not recognised" warning with the stale copy in use.
 - The `otp-android-x86_64-*` cache dir is not decoded by
   `Fingerprint.locate_cached_tarballs/1` and is not scanned (pre-existing).
+
+Update 2026-12-11: application entries are matched against the tarball's
+`lib/<app>-<vsn>` dirs as above, but a finding for an OTP lib the
+platform's release strips is now a note, not a finding: the native build
+packages those dirs, the release does not
+(`decisions/2026-12-11-scan-reports-what-the-release-ships.md`).

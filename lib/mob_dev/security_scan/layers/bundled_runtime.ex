@@ -44,7 +44,9 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntime do
      is a finding with the upstream severity; an OpenSSL branch past EOL
      is `:high`. See `MobDev.SecurityScan.BundledRuntime.Advisories` for
      the matching rules and `MobDev.SecurityScan.BundledRuntime.AdvisoryFeed`
-     for caching. Offline, a cached copy is used (flagged when stale);
+     for caching. An advisory for an OTP lib the platform's release strips
+     (`MobDev.OtpReleaseLibs`) is a note, not a finding: the release does
+     not ship it. Offline, a cached copy is used (flagged when stale);
      with no copy at all the layer warns and lists the advisory pages to
      check by hand. Elixir remains a manual-check note.
 
@@ -57,6 +59,7 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntime do
 
   @behaviour MobDev.SecurityScan.Layer
 
+  alias MobDev.OtpReleaseLibs
   alias MobDev.SecurityScan.{BundledVersions, Finding, LayerResult}
   alias MobDev.SecurityScan.BundledRuntime.{Advisories, AdvisoryFeed, Fingerprint}
   alias MobDev.Release.Tarball
@@ -367,36 +370,110 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntime do
     if checkable == [] do
       {[], blind_notes, []}
     else
-      {findings, notes, tools} = match_otp_advisories(checkable, label, opts)
-      {findings, blind_notes ++ notes, tools}
+      {strip_sets, release_notes} = release_strip_sets(checkable, opts)
+      {findings, notes, tools} = match_otp_advisories(checkable, label, strip_sets, opts)
+      {findings, blind_notes ++ release_notes ++ notes, tools}
     end
   end
 
-  defp match_otp_advisories(active, label, opts) do
+  # The OTP libs each tarball's release strips, by tarball platform, as
+  # `mix mob.release` works them out for this project
+  # (MobDev.OtpReleaseLibs). A platform whose release can't be worked out is
+  # left out, so every advisory for it stays a finding: that includes a scan
+  # of another directory than the current Mix project, whose build and
+  # mob.exs are not the ones the strip set would be read from.
+  defp release_strip_sets(active, opts) do
+    release_opts =
+      opts
+      |> Keyword.take([:runtime_apps, :mob_config])
+      |> Keyword.put(:project_root, Keyword.get(opts, :project_root, File.cwd!()))
+
+    {sets, errors} =
+      Enum.reduce(active, {%{}, %{}}, fn {tb, _versions}, {sets, errors} ->
+        release = OtpReleaseLibs.release_platform(tb.platform)
+
+        case OtpReleaseLibs.release_stripped(release, tb.path, release_opts) do
+          {:ok, stripped} -> {Map.put(sets, tb.platform, stripped), errors}
+          {:error, reason} -> {sets, Map.put(errors, release, reason)}
+        end
+      end)
+
+    notes =
+      for {release, reason} <- Enum.sort(errors) do
+        "  ⚠ OTP advisories are reported for every lib of the runtime, not only what the " <>
+          "#{release} release ships: #{reason}"
+      end
+
+    {sets, notes}
+  end
+
+  defp match_otp_advisories(active, label, strip_sets, opts) do
     case AdvisoryFeed.load(:otp, opts) do
       {:ok, advisories, provenance} ->
-        findings =
+        {stripped, shipped} =
           active
           |> Enum.flat_map(fn {tb, versions} ->
             advisories
             |> Advisories.otp_findings(%{otp: versions.otp, apps: versions.apps})
             |> Enum.map(&{&1, tb})
           end)
-          |> merge_platforms()
+          |> Enum.split_with(&stripped?(&1, strip_sets))
 
+        findings = merge_platforms(shipped)
+        not_shipped = not_shipped_notes(stripped, findings)
         applying = findings |> Enum.uniq_by(& &1.id) |> length()
 
-        note =
-          feed_note(
-            "#{label}: #{applying} of #{length(advisories)} erlang/otp security advisories apply",
-            provenance
-          )
+        stripped_count =
+          if not_shipped == [],
+            do: "",
+            else:
+              " to what the release ships, #{length(not_shipped)} more to OTP libs it strips " <>
+                "(a `--no-slim` release ships them)"
 
-        {findings, [note], ["GitHub erlang/otp security advisories"]}
+        summary =
+          "#{label}: #{applying} of #{length(advisories)} erlang/otp security advisories apply" <>
+            stripped_count
+
+        {findings, [feed_note(summary, provenance) | not_shipped],
+         ["GitHub erlang/otp security advisories"]}
 
       {:error, reason} ->
         {[], [unavailable_note(label, reason, Advisories.otp_advisories_url())], []}
     end
+  end
+
+  defp stripped?({%Finding{package: "otp/" <> lib}, tb}, strip_sets) do
+    case Map.fetch(strip_sets, tb.platform) do
+      {:ok, stripped} -> MapSet.member?(stripped, lib)
+      :error -> false
+    end
+  end
+
+  defp stripped?(_pair, _strip_sets), do: false
+
+  # One note per advisory and lib version that no platform ships; one still
+  # shipped by another platform is already a finding.
+  defp not_shipped_notes(stripped, findings) do
+    reported = MapSet.new(findings, &Finding.dedupe_key/1)
+
+    stripped
+    |> Enum.reject(fn {finding, _tb} -> Finding.dedupe_key(finding) in reported end)
+    |> Enum.group_by(fn {finding, _tb} -> Finding.dedupe_key(finding) end)
+    |> Enum.map(fn {_key, [{finding, _tb} | _] = group} ->
+      "    #{lib_name(finding)} #{finding.version}: not shipped, #{finding.id} " <>
+        "(#{finding.severity}) — stripped for #{platform_list(group)}"
+    end)
+    |> Enum.sort()
+  end
+
+  defp lib_name(%Finding{package: "otp/" <> lib}), do: lib
+
+  defp platform_list(pairs) do
+    pairs
+    |> Enum.map(fn {_finding, tb} -> Atom.to_string(tb.platform) end)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.join(", ")
   end
 
   defp openssl_advisories(active, opts) do
@@ -498,14 +575,10 @@ defmodule MobDev.SecurityScan.Layers.BundledRuntime do
     pairs
     |> Enum.group_by(fn {finding, _tb} -> Finding.dedupe_key(finding) end)
     |> Enum.map(fn {_key, [{finding, tb} | _] = group} ->
-      platforms =
-        group
-        |> Enum.map(fn {_finding, t} -> Atom.to_string(t.platform) end)
-        |> Enum.uniq()
-        |> Enum.sort()
-        |> Enum.join(", ")
-
-      %{finding | description: "#{finding.description} Ships in #{tb.hash} for: #{platforms}."}
+      %{
+        finding
+        | description: "#{finding.description} Ships in #{tb.hash} for: #{platform_list(group)}."
+      }
     end)
     |> Enum.sort_by(&Finding.sort_key/1)
   end

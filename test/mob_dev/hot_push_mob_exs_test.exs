@@ -186,11 +186,11 @@ defmodule MobDev.HotPushMobExsTest do
     end
 
     @tag :macos_only
-    test "iOS release passes its unexcluded closure to the generated release script", %{
+    test "iOS release keeps its unexcluded closure out of the script's strip list", %{
       tmp_dir: dir
     } do
       project = setup_optional_otp_project(Path.join(dir, "ios_release"), :ios_release_scope)
-      capture = Path.join(dir, "release_keep_libs")
+      capture = Path.join(dir, "release_strip_libs")
       tools = Path.join(dir, "tools")
       cache = Path.join(dir, "cache")
       previous_path = System.get_env("PATH")
@@ -202,7 +202,7 @@ defmodule MobDev.HotPushMobExsTest do
 
       write_executable(
         Path.join(tools, "bash"),
-        "#!/bin/sh\nprintf '%s' \"$MOB_SLIM_KEEP_LIBS\" > \"$MOB_TEST_CAPTURE\"\nexit 1\n"
+        "#!/bin/sh\nprintf '%s' \"$MOB_SLIM_STRIP_LIBS\" > \"$MOB_TEST_CAPTURE\"\nexit 1\n"
       )
 
       System.put_env("PATH", tools <> ":" <> previous_path)
@@ -225,7 +225,9 @@ defmodule MobDev.HotPushMobExsTest do
         restore_env("MOB_TEST_CAPTURE", previous_capture)
       end
 
-      assert capture |> File.read!() |> String.split() |> Enum.member?("inets")
+      stripped = capture |> File.read!() |> String.split()
+      assert "snmp" in stripped
+      refute "inets" in stripped
     end
   end
 
