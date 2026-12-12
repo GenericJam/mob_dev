@@ -102,8 +102,9 @@ defmodule MobDev.PathsTest do
     end
 
     test "honours MOB_CACHE_DIR, expanded" do
-      System.put_env("MOB_CACHE_DIR", "/tmp/mob_cache/../mob_cache2")
-      assert Paths.cache_root() == "/tmp/mob_cache2"
+      tmp = System.tmp_dir!()
+      System.put_env("MOB_CACHE_DIR", Path.join([tmp, "mob_cache", "..", "mob_cache2"]))
+      assert Paths.cache_root() == Path.expand(Path.join(tmp, "mob_cache2"))
     end
 
     test "falls back to ~/.mob/cache when MOB_CACHE_DIR is unset or empty" do
