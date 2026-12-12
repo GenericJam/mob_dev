@@ -192,7 +192,8 @@ defmodule MobDev.OtpReleaseLibs do
            HotPush.runtime_lib_names(
              target: target,
              exclude_optional_apps: exclude,
-             notify_ignored: false
+             notify_ignored: false,
+             report_exclusions: false
            )}
         end
     end

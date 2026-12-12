@@ -34,6 +34,24 @@ defmodule MobDev.HotPushMobExsTest do
     end)
   end
 
+  test "report_exclusions: false prints nothing (the security scan's --json output)", %{
+    tmp_dir: dir
+  } do
+    File.write!(
+      Path.join(dir, "mob.exs"),
+      "import Config\nconfig :mob_dev, exclude_optional_apps: [:ignitor]\n"
+    )
+
+    File.cd!(dir, fn ->
+      out =
+        ExUnit.CaptureIO.capture_io(fn ->
+          HotPush.runtime_lib_names(target: :android_release, report_exclusions: false)
+        end)
+
+      assert out == ""
+    end)
+  end
+
   test "dev deploy, push and snapshot callers ignore exclude_optional_apps and warn once", %{
     tmp_dir: dir
   } do

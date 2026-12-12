@@ -283,6 +283,10 @@ defmodule MobDev.HotPush do
     * `:notify_ignored` - when `false`, suppresses the one-time notice on
       non-`:android_release` targets (used by non-build inspections such as
       `mix mob.doctor`). Defaults to `true`.
+    * `:report_exclusions` - when `false`, the `exclude_optional_apps`
+      outcome of an `:android_release` closure is not printed (used by
+      `mix mob.security_scan`, whose `--json` output must stay JSON).
+      Defaults to `true`.
   """
   @spec runtime_lib_names(keyword()) :: MapSet.t(String.t())
   def runtime_lib_names(opts \\ []) do
@@ -323,7 +327,9 @@ defmodule MobDev.HotPush do
       |> MapSet.put(project_app)
       |> runtime_closure(build_path, exclude, optional_availability)
 
-    report_exclusions(exclude, expanded, excluded, build_path)
+    if Keyword.get(opts, :report_exclusions, true),
+      do: report_exclusions(exclude, expanded, excluded, build_path)
+
     MapSet.difference(expanded, non_runtime_dep_names(config))
   end
 
