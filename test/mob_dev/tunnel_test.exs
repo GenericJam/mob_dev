@@ -3,6 +3,9 @@ defmodule MobDev.TunnelTest do
 
   alias MobDev.Tunnel
 
+  # adb lists a device it found over mDNS under its service instance name.
+  @mdns "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"
+
   describe "base_port/2" do
     test "is stable: the same app on the same device always gets the same port" do
       assert Tunnel.base_port("emulator-5556", "mob_deliver_hello") ==
@@ -94,6 +97,26 @@ defmodule MobDev.TunnelTest do
     end
   end
 
+  describe "a serial that contains a space (wireless debugging over mDNS, GenericJam/mob_dev#209)" do
+    @mdns_forwards """
+    #{@mdns} tcp:9764 tcp:9764
+    #{@mdns} tcp:9555 tcp:9555
+    #{@mdns} tcp:51340 localabstract:mobilecli-server
+    emulator-5554 tcp:9119 tcp:9119
+    """
+
+    test "its forwards block another device's port, not its own" do
+      assert Tunnel.in_use_ports([], @mdns_forwards, nil, "emulator-5554") ==
+               MapSet.new([9764, 9555])
+
+      assert Tunnel.in_use_ports([], @mdns_forwards, nil, @mdns) == MapSet.new([9119])
+    end
+
+    test "its stale dist forwards are found" do
+      assert Tunnel.stale_dist_forwards(@mdns_forwards, [], nil, @mdns) == [9764, 9555]
+    end
+  end
+
   describe "forward_owner/2" do
     @list """
     emulator-5554 tcp:9119 tcp:9119
@@ -104,6 +127,13 @@ defmodule MobDev.TunnelTest do
     test "names the device a host port already forwards to" do
       assert Tunnel.forward_owner(@list, 9119) == "emulator-5554"
       assert Tunnel.forward_owner(@list, 9721) == "ZY22DP6HFL"
+    end
+
+    test "names a wireless-debugging device whose serial contains a space" do
+      list = @list <> "#{@mdns} tcp:9333 tcp:9333\n"
+
+      assert Tunnel.forward_owner(list, 9333) == @mdns
+      assert Tunnel.forward_owner(list, 9119) == "emulator-5554"
     end
 
     test "a port nobody forwards has no owner, even when another port contains its digits" do

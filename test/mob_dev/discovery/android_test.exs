@@ -6,11 +6,12 @@ defmodule MobDev.Discovery.AndroidTest do
 
   # ── parse_devices_output/1 ───────────────────────────────────────────────────
 
+  # Fixtures are `adb devices` output as adb prints it: `<serial>\t<state>`.
   describe "parse_devices_output/1" do
     test "parses authorized emulator" do
       output = """
       List of devices attached
-      emulator-5554\tdevice product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 transport_id:1
+      emulator-5554\tdevice
       """
 
       [device] = Android.parse_devices_output(output)
@@ -23,7 +24,7 @@ defmodule MobDev.Discovery.AndroidTest do
     test "parses authorized physical device" do
       output = """
       List of devices attached
-      R5CW3089HVB\tdevice product:moto transport_id:2
+      R5CW3089HVB\tdevice
       """
 
       [device] = Android.parse_devices_output(output)
@@ -61,8 +62,8 @@ defmodule MobDev.Discovery.AndroidTest do
     test "parses multiple devices" do
       output = """
       List of devices attached
-      emulator-5554\tdevice product:sdk transport_id:1
-      R5CW3089HVB\tdevice product:moto transport_id:2
+      emulator-5554\tdevice
+      R5CW3089HVB\tdevice
       """
 
       devices = Android.parse_devices_output(output)
@@ -75,7 +76,7 @@ defmodule MobDev.Discovery.AndroidTest do
     test "parses TCP/IP connected device" do
       output = """
       List of devices attached
-      192.168.1.5:5555\tdevice product:moto transport_id:3
+      192.168.1.5:5555\tdevice
       """
 
       [device] = Android.parse_devices_output(output)
@@ -86,8 +87,8 @@ defmodule MobDev.Discovery.AndroidTest do
     test "emulator serial prefix determines type" do
       output = """
       List of devices attached
-      emulator-5554\tdevice transport_id:1
-      ABCD1234\tdevice transport_id:2
+      emulator-5554\tdevice
+      ABCD1234\tdevice
       """
 
       devices = Android.parse_devices_output(output)
@@ -95,6 +96,36 @@ defmodule MobDev.Discovery.AndroidTest do
       physical = Enum.find(devices, &(&1.serial == "ABCD1234"))
       assert emulator.type == :emulator
       assert physical.type == :physical
+    end
+
+    test "keeps a wireless-debugging serial that contains a space" do
+      # A device adb found over mDNS is listed under its service instance name,
+      # which gets a " (2)" suffix when the name was already taken (GenericJam/mob_dev#209).
+      output =
+        "List of devices attached\n" <>
+          "ZY22CRLMWK\tdevice\n" <>
+          "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp\tdevice\n" <>
+          "adb-R5CW3089HVB-GhIjKl (3)._adb-tls-connect._tcp\tunauthorized\n" <>
+          "adb-R5CW3089HVB-MnOpQr (4)._adb-tls-connect._tcp\toffline\n\n"
+
+      assert [usb, wireless, unauthorized] = Android.parse_devices_output(output)
+
+      assert usb.serial == "ZY22CRLMWK"
+      assert wireless.serial == "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"
+      assert wireless.type == :physical
+      assert wireless.status == :discovered
+      assert unauthorized.serial == "adb-R5CW3089HVB-GhIjKl (3)._adb-tls-connect._tcp"
+      assert unauthorized.status == :unauthorized
+    end
+
+    test "a device adb has no permission to open is still listed" do
+      output =
+        "List of devices attached\n" <>
+          "ZY22CRLMWK\tno permissions (user in plugdev group; are your udev rules wrong?); " <>
+          "see [http://developer.android.com/tools/device.html]\n"
+
+      assert [%Device{serial: "ZY22CRLMWK", status: :discovered}] =
+               Android.parse_devices_output(output)
     end
 
     test "returns %Device{} structs" do

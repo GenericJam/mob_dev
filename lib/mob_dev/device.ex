@@ -142,6 +142,24 @@ defmodule MobDev.Device do
   def display_id(%__MODULE__{platform: :ios, serial: serial}), do: serial
 
   @doc """
+  An ID as it is typed after `--device` in a shell: in double quotes unless it
+  is made of letters, digits and `_ . : -` only.
+
+  The serial of an Android device connected over wireless debugging can hold a
+  space and parentheses, which a shell does not take as one word.
+
+      iex> MobDev.Device.cli_id("emulator-5554")
+      "emulator-5554"
+
+      iex> MobDev.Device.cli_id("adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp")
+      ~s|"adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"|
+  """
+  @spec cli_id(String.t()) :: String.t()
+  def cli_id(id) when is_binary(id) do
+    if Regex.match?(Regex.compile!("^[A-Za-z0-9_.:-]+$"), id), do: id, else: ~s("#{id}")
+  end
+
+  @doc """
   True for devices that aren't a development emulator/simulator.
 
   Used as a safety predicate by destructive Mix tasks (`mix

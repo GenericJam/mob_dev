@@ -89,6 +89,26 @@ defmodule MobDev.DeviceTest do
     end
   end
 
+  describe "cli_id/1" do
+    test "leaves the usual IDs as they are" do
+      for id <- [
+            "ZY22CRLMWK",
+            "emulator-5554",
+            "192.168.1.5:5555",
+            "78354490",
+            "00008110-001E1C3A34F8401E",
+            "adb-R5CW3089HVB-AbCdEf._adb-tls-connect._tcp"
+          ] do
+        assert Device.cli_id(id) == id
+      end
+    end
+
+    test "quotes a wireless-debugging serial with a space and parentheses" do
+      assert Device.cli_id("adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp") ==
+               ~s|"adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"|
+    end
+  end
+
   # ── display_id/1 ────────────────────────────────────────────────────────────
 
   describe "display_id/1" do

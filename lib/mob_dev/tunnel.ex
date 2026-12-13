@@ -204,11 +204,22 @@ defmodule MobDev.Tunnel do
 
   # `{serial, host_port}` for each `<serial> tcp:P tcp:P` line.
   defp tcp_forwards(forward_list) do
-    for line <- String.split(forward_list, "\n", trim: true),
-        [owner, "tcp:" <> host, "tcp:" <> remote] <- [String.split(line)],
+    for {owner, "tcp:" <> host, "tcp:" <> remote} <- forwards(forward_list),
         host == remote,
         {port, ""} <- [Integer.parse(host)],
         do: {owner, port}
+  end
+
+  # `{serial, local, remote}` for each line of `adb forward --list`. The serial
+  # is all that precedes the last two fields: the serial of a device connected
+  # over wireless debugging can contain a space
+  # (`adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp`).
+  defp forwards(forward_list) do
+    line_re = Regex.compile!("^(.+?)\\s+(\\S+)\\s+(\\S+)$")
+
+    for line <- String.split(forward_list, "\n", trim: true),
+        [_, serial, local, remote] <- [Regex.run(line_re, String.trim(line))],
+        do: {serial, local, remote}
   end
 
   @doc """
@@ -260,13 +271,10 @@ defmodule MobDev.Tunnel do
   # The serial `adb forward --list` output forwards host tcp:`port` to, or nil.
   @spec forward_owner(String.t(), pos_integer()) :: String.t() | nil
   def forward_owner(forward_list, port) do
-    forward_list
-    |> String.split("\n", trim: true)
-    |> Enum.find_value(fn line ->
-      case String.split(line) do
-        [owner, "tcp:" <> host_port | _] -> if host_port == to_string(port), do: owner
-        _ -> nil
-      end
+    host = "tcp:#{port}"
+
+    Enum.find_value(forwards(forward_list), fn {owner, local, _remote} ->
+      if local == host, do: owner
     end)
   end
 
