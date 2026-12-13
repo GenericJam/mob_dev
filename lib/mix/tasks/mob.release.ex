@@ -21,6 +21,8 @@ defmodule Mix.Tasks.Mob.Release do
   building or signing. If the scan
   surfaces any critical/high/medium finding, the release aborts
   with a non-zero exit code — nothing is built, nothing is signed.
+  A finding accepted in `mob.exs` (`security_scan: [accept: …]`, see the
+  security scan guide) is printed and does not abort the release.
   Combine with the rest of your release flags as needed:
 
       mix mob.release --android --security-gate
@@ -120,29 +122,61 @@ defmodule Mix.Tasks.Mob.Release do
     Mix.Task.run("compile")
 
     report = MobDev.SecurityScan.run([])
+
+    case security_gate_verdict(report) do
+      {:abort, blocking} ->
+        Mix.shell().error("")
+        IO.write(MobDev.SecurityScan.Formatter.terminal(report))
+
+        Mix.raise(
+          "--security-gate: #{blocking} blocking finding(s) — release aborted before build. " <>
+            "Run `mix mob.security_scan` for the full breakdown, fix or `--skip` the offending layer, " <>
+            "and rerun."
+        )
+
+      {:pass, lines} ->
+        for line <- lines, do: Mix.shell().info(line)
+        counts = MobDev.SecurityScan.Report.severity_counts(report)
+
+        Mix.shell().info(
+          "→ #{green()}✓ security scan clean#{reset()} (#{counts.low} low, #{counts.unknown} unknown — non-blocking)\n"
+        )
+    end
+  end
+
+  @doc false
+  # What the gate does with a scan's `report`: abort on any critical, high or
+  # medium finding that counts, else pass and print `lines`. Those are one line
+  # per accepted finding, then every `⚠` note. A passing scan can still have
+  # checks that didn't run (bundled_runtime: advisory data unavailable or
+  # stale) or an accept-list entry that matched nothing; don't let "clean"
+  # hide that.
+  @spec security_gate_verdict(MobDev.SecurityScan.Report.t()) ::
+          {:abort, pos_integer()} | {:pass, [String.t()]}
+  def security_gate_verdict(report) do
     counts = MobDev.SecurityScan.Report.severity_counts(report)
-    blocking = counts.critical + counts.high + counts.medium
 
-    if blocking > 0 do
-      Mix.shell().error("")
-      IO.write(MobDev.SecurityScan.Formatter.terminal(report))
-
-      Mix.raise(
-        "--security-gate: #{blocking} blocking finding(s) — release aborted before build. " <>
-          "Run `mix mob.security_scan` for the full breakdown, fix or `--skip` the offending layer, " <>
-          "and rerun."
-      )
+    case counts.critical + counts.high + counts.medium do
+      0 -> {:pass, security_gate_accepted_lines(report) ++ security_gate_notes(report)}
+      blocking -> {:abort, blocking}
     end
+  end
 
-    # A passing scan can still have checks that didn't run (bundled_runtime's
-    # ⚠ notes: advisory data unavailable or stale); don't let "clean" hide that.
+  defp security_gate_notes(report) do
     for layer <- report.layers, note <- layer.notes, String.contains?(note, "⚠") do
-      Mix.shell().info("  #{layer.name}: #{String.trim(note)}")
+      "  #{layer.name}: #{String.trim(note)}"
     end
+  end
 
-    Mix.shell().info(
-      "→ #{green()}✓ security scan clean#{reset()} (#{counts.low} low, #{counts.unknown} unknown — non-blocking)\n"
-    )
+  @doc false
+  # One line per finding the accept list let through a passing gate, so the
+  # release log names what it shipped with and until when.
+  @spec security_gate_accepted_lines(MobDev.SecurityScan.Report.t()) :: [String.t()]
+  def security_gate_accepted_lines(report) do
+    for f <- MobDev.SecurityScan.Report.accepted_findings(report) do
+      package = if f.package, do: " #{f.package}", else: ""
+      "  accepted: #{f.severity}#{package} #{f.id} until #{f.until}: #{f.reason}"
+    end
   end
 
   defp run_android(opts) do

@@ -607,6 +607,7 @@ A few helpers are public specifically to enable testing (the parsing and
 narrowing functions). Don't make them private:
 
 - `Discovery.Android.parse_devices_output/1`
+- `Mix.Tasks.Mob.Release.security_gate_verdict/1`, `security_gate_accepted_lines/1`
 - `Discovery.IOS.parse_simctl_json/1`, `parse_simctl_text/1`, `parse_runtime_version/1`
 - `OtpDownloader.valid_otp_dir?/2`, `ios_device_extras_present?/1`
 - `PythonAppleSupport.valid_dir?/1`, `PythonAndroidSupport.valid_dir?/1`

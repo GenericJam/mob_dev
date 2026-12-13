@@ -104,6 +104,60 @@ defmodule MobDev.SecurityScan.HistoryFormatterTest do
     end
   end
 
+  describe "entry/3 with accepted findings" do
+    @now ~U[2026-05-07 12:00:00Z]
+
+    test "an accepted finding is listed with its date and reason, and not counted" do
+      accepted = %{
+        finding(id: "GHSA-2")
+        | accepted: true,
+          reason: "not reachable",
+          until: ~D[2026-08-31]
+      }
+
+      current = report([finding(), accepted])
+      diff = Diff.compute(StateFile.empty(), current, @now)
+      out = HistoryFormatter.entry(current, diff, @now)
+
+      assert out =~
+               "**Total findings:** 1 (0 critical, 1 high, 0 medium, 0 low, 0 unknown), " <>
+                 "1 accepted and not counted"
+
+      assert out =~ "### New since last scan (2)"
+      assert out =~ "RCE in plug _(accepted until 2026-08-31: not reachable)_"
+    end
+
+    test "accepting a finding does not move it to Resolved" do
+      prev_state = %{
+        version: 1,
+        last_run_at: ~U[2026-05-01 00:00:00Z],
+        findings: [
+          %{
+            key: "GHSA-1|plug|1.10.0",
+            id: "GHSA-1",
+            severity: :high,
+            package: "plug",
+            version: "1.10.0",
+            fixed_in: "1.11.0",
+            title: "RCE in plug",
+            url: "https://example.com",
+            source: :osv_scanner,
+            layer: :hex_deps,
+            first_seen_at: ~U[2026-05-01 00:00:00Z]
+          }
+        ]
+      }
+
+      accepted = %{finding() | accepted: true, reason: "not reachable", until: ~D[2026-08-31]}
+      current = report([accepted])
+      out = HistoryFormatter.entry(current, Diff.compute(prev_state, current, @now), @now)
+
+      assert out =~ "Resolved since last scan _(none)_"
+      assert out =~ "### Still present from last scan (1)"
+      assert out =~ "_(accepted until 2026-08-31: not reachable)_ _(first seen 6 days ago)_"
+    end
+  end
+
   describe "prepend_to_file/2" do
     test "creates the file with header on first call", %{tmp_dir: dir} do
       path = Path.join(dir, "HISTORY.md")

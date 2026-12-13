@@ -102,12 +102,13 @@ defmodule MobDev.Config do
   def parse_platforms(_other), do: @all_platforms
 
   @doc """
-  Reads the `mob_dev` section from `mob.exs` in the current directory.
-  Returns an empty keyword list if the file does not exist.
+  Reads the `mob_dev` section from `mob.exs` in `project_dir` (the current
+  directory by default). Returns an empty keyword list if the file does not
+  exist.
   """
-  @spec load_mob_config() :: keyword()
-  def load_mob_config do
-    config_file = Path.join(File.cwd!(), "mob.exs")
+  @spec load_mob_config(Path.t()) :: keyword()
+  def load_mob_config(project_dir \\ File.cwd!()) do
+    config_file = Path.join(project_dir, "mob.exs")
 
     if File.exists?(config_file),
       do: Config.Reader.read!(config_file) |> Keyword.get(:mob_dev, []),

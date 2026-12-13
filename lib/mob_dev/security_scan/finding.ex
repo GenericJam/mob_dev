@@ -13,6 +13,10 @@ defmodule MobDev.SecurityScan.Finding do
   `:unknown`. Scanners report severity differently (CVSS scores,
   GHSA ratings, vendor scales); upstream callers normalize before
   building a Finding.
+
+  `accepted`, `reason` and `until` are set by the project's accept list
+  (`MobDev.SecurityScan.AcceptList`) after the layers ran: an accepted
+  finding stays in the report and is left out of the severity counts.
   """
 
   @type severity :: :critical | :high | :medium | :low | :unknown
@@ -27,7 +31,10 @@ defmodule MobDev.SecurityScan.Finding do
           description: String.t() | nil,
           url: String.t() | nil,
           source: atom(),
-          layer: atom()
+          layer: atom(),
+          accepted: boolean(),
+          reason: String.t() | nil,
+          until: Date.t() | nil
         }
 
   @derive Jason.Encoder
@@ -40,7 +47,10 @@ defmodule MobDev.SecurityScan.Finding do
             description: nil,
             url: nil,
             source: nil,
-            layer: nil
+            layer: nil,
+            accepted: false,
+            reason: nil,
+            until: nil
 
   @severity_order %{critical: 0, high: 1, medium: 2, low: 3, unknown: 4}
 

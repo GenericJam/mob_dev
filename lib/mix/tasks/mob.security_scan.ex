@@ -30,6 +30,22 @@ defmodule Mix.Tasks.Mob.SecurityScan do
       mix mob.security_scan --strict              # exit 1 if any high+ finding
       mix mob.security_scan --write-report PATH   # also write a markdown report
 
+  ## Accepting a finding
+
+  A finding that does not apply to the app can be accepted in `mob.exs`,
+  with a reason and an expiry date, instead of skipping its whole layer:
+
+      config :mob_dev,
+        security_scan: [
+          accept: [
+            %{id: "CVE-2026-12345", reason: "no distribution", until: ~D[2027-01-31]}
+          ]
+        ]
+
+  It is listed in its own section and no longer fails `--strict`. After
+  `until`, the entry is a `:high` finding itself; one that matches no
+  finding is a `⚠` note. See the security scan guide.
+
   ## External tools
 
   Recommended one-time install on macOS:

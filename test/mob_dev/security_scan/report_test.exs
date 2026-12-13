@@ -30,7 +30,37 @@ defmodule MobDev.SecurityScan.ReportTest do
     end
   end
 
+  describe "open_findings/1 and accepted_findings/1" do
+    test "split the findings on the accepted flag" do
+      open = finding(:high)
+      accepted = %Finding{severity: :critical, accepted: true, reason: "r", until: ~D[2027-01-31]}
+
+      r =
+        report([
+          %LayerResult{name: :a, findings: [open]},
+          %LayerResult{name: :b, findings: [accepted]}
+        ])
+
+      assert Report.open_findings(r) == [open]
+      assert Report.accepted_findings(r) == [accepted]
+      assert Report.all_findings(r) == [open, accepted]
+    end
+  end
+
   describe "severity_counts/1" do
+    test "leaves accepted findings out" do
+      r =
+        report([
+          %LayerResult{
+            name: :a,
+            findings: [finding(:high), %Finding{severity: :critical, accepted: true}]
+          }
+        ])
+
+      assert Report.severity_counts(r) == %{critical: 0, high: 1, medium: 0, low: 0, unknown: 0}
+      assert Report.worst_severity(r) == :high
+    end
+
     test "counts each severity, defaults zeros for empty" do
       r =
         report([
