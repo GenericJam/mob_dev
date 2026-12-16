@@ -9,6 +9,11 @@ defmodule MobDev.SecurityScan.Formatter do
   The formatter never raises; missing optional fields render as
   blank, not crashes. Callers control output destination (IO,
   File.write/2, etc.).
+
+  Findings the accept list covers (`MobDev.SecurityScan.AcceptList`) are
+  listed in a section of their own, with the reason and the date, and are
+  left out of the layer sections and of the totals. In the JSON they stay
+  in their layer with `accepted: true`, `reason` and `until`.
   """
 
   alias MobDev.SecurityScan.{Finding, Report}
@@ -32,11 +37,9 @@ defmodule MobDev.SecurityScan.Formatter do
   @doc "Render the report as ANSI-coloured terminal text."
   @spec terminal(Report.t()) :: String.t()
   def terminal(%Report{} = report) do
-    sections = [
-      header(report),
-      layer_sections(report),
-      summary(report)
-    ]
+    sections =
+      [header(report), layer_sections(report)] ++
+        accepted_sections(Report.accepted_findings(report)) ++ [summary(report)]
 
     Enum.join(sections, "\n") <> "\n"
   end
@@ -56,6 +59,7 @@ defmodule MobDev.SecurityScan.Formatter do
   def markdown(%Report{} = report) do
     counts = Report.severity_counts(report)
     duration = Report.duration_ms(report)
+    accepted = Report.accepted_findings(report)
 
     [
       "# Mob Security Scan",
@@ -64,7 +68,7 @@ defmodule MobDev.SecurityScan.Formatter do
       "",
       "**Project:** `#{report.project_root}`  ",
       "**Duration:** #{duration || "?"}ms  ",
-      "**Total findings:** #{Enum.sum(Map.values(counts))}",
+      "**Total findings:** #{Enum.sum(Map.values(counts))}#{markdown_accepted_count(accepted)}",
       "",
       "## Severity counts",
       "",
@@ -75,7 +79,15 @@ defmodule MobDev.SecurityScan.Formatter do
       "## Layers",
       "",
       Enum.map_join(report.layers, "\n", &markdown_layer/1),
-      "",
+      ""
+    ]
+    |> Kernel.++(markdown_accepted(accepted))
+    |> Kernel.++(markdown_coverage())
+    |> Enum.join("\n")
+  end
+
+  defp markdown_coverage do
+    [
       "## Coverage",
       "",
       "This scan covers every surface a Mob app actually ships:",
@@ -93,7 +105,6 @@ defmodule MobDev.SecurityScan.Formatter do
       "isn't installed — coverage gap, not a clean bill of health.",
       ""
     ]
-    |> Enum.join("\n")
   end
 
   defp markdown_layer(layer) do
@@ -129,8 +140,39 @@ defmodule MobDev.SecurityScan.Formatter do
           []
         end
 
-    body = body ++ markdown_findings(layer.findings)
+    body = body ++ markdown_findings(Enum.reject(layer.findings, & &1.accepted))
     Enum.join(body, "\n")
+  end
+
+  defp markdown_accepted_count([]), do: ""
+
+  defp markdown_accepted_count(accepted),
+    do: "  \n**Accepted findings:** #{length(accepted)} (not counted)"
+
+  defp markdown_accepted([]), do: []
+
+  defp markdown_accepted(accepted) do
+    rows =
+      accepted
+      |> Enum.sort_by(&Finding.sort_key/1)
+      |> Enum.map(&markdown_accepted_row/1)
+
+    [
+      "## Accepted findings",
+      "",
+      "Accepted in `mob.exs` (`security_scan: [accept: …]`). They are not",
+      "counted above and do not fail `--strict` or `--security-gate`.",
+      "",
+      "| Severity | ID | Package | Version | Fixed in | Layer | Until | Reason |",
+      "| -------- | -- | ------- | ------- | -------- | ----- | ----- | ------ |"
+    ] ++ rows ++ [""]
+  end
+
+  defp markdown_accepted_row(%Finding{} = f) do
+    sev = f.severity |> Atom.to_string() |> String.upcase()
+
+    "| #{sev} | #{f.id || ""} | #{f.package || ""} | #{f.version || ""} | #{f.fixed_in || ""} " <>
+      "| #{f.layer || ""} | #{f.until || ""} | #{escape_md(f.reason) || ""} |"
   end
 
   defp markdown_findings([]), do: []
@@ -183,9 +225,28 @@ defmodule MobDev.SecurityScan.Formatter do
 
     notes = render_notes(layer.notes)
     error = if layer.error, do: "\n  #{IO.ANSI.red()}error: #{layer.error}#{r}", else: ""
-    findings = render_findings(layer.findings)
+    findings = render_findings(Enum.reject(layer.findings, & &1.accepted))
 
     head <> tools <> notes <> error <> findings <> "\n"
+  end
+
+  # No section, not an empty one: a report with nothing accepted is the same
+  # text as before the accept list existed.
+  defp accepted_sections([]), do: []
+
+  defp accepted_sections(accepted) do
+    h = IO.ANSI.bright()
+    r = IO.ANSI.reset()
+    dim = IO.ANSI.faint()
+
+    rows =
+      accepted
+      |> Enum.sort_by(&Finding.sort_key/1)
+      |> Enum.map_join("\n", fn f ->
+        render_finding(f) <> "\n      #{dim}accepted until #{f.until}: #{f.reason}#{r}"
+      end)
+
+    ["#{h}── accepted#{r} #{dim}(#{length(accepted)}, not counted)#{r}\n" <> rows <> "\n"]
   end
 
   defp status_tag(:ok), do: "#{IO.ANSI.green()}ok#{IO.ANSI.reset()}"
@@ -241,10 +302,16 @@ defmodule MobDev.SecurityScan.Formatter do
         "#{color_count(:low, counts.low)} low  " <>
         "#{color_count(:unknown, counts.unknown)} unknown"
 
+    accepted_line =
+      case Report.accepted_findings(report) do
+        [] -> ""
+        accepted -> "  accepted: #{length(accepted)} (not counted)\n"
+      end
+
     "#{h}=== Summary ===#{r}\n" <>
       duration_line <>
       "  total findings: #{total}\n" <>
-      counts_line <> "\n"
+      counts_line <> "\n" <> accepted_line
   end
 
   defp color_count(severity, count) do

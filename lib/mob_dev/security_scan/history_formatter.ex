@@ -7,6 +7,10 @@ defmodule MobDev.SecurityScan.HistoryFormatter do
   since last scan / Resolved / Still present. Designed to be
   appended to the head of `SECURITY_HISTORY.md` so the latest run
   is the first thing a reader sees.
+
+  A finding the accept list covers stays under New / Still present, marked
+  `accepted until …`: it is still present until it is fixed, and accepting
+  it must not read as "Resolved". The severity counts leave it out.
   """
 
   alias MobDev.SecurityScan.{Diff, Finding, Report}
@@ -28,7 +32,7 @@ defmodule MobDev.SecurityScan.HistoryFormatter do
       "**Duration:** #{duration || "?"}ms  ",
       "**Total findings:** #{Enum.sum(Map.values(counts))} " <>
         "(#{counts.critical} critical, #{counts.high} high, #{counts.medium} medium, " <>
-        "#{counts.low} low, #{counts.unknown} unknown)",
+        "#{counts.low} low, #{counts.unknown} unknown)" <> accepted_count(report),
       "",
       section_new(diff),
       section_resolved(diff),
@@ -125,7 +129,19 @@ defmodule MobDev.SecurityScan.HistoryFormatter do
     fixed = if f.fixed_in, do: " — fixed in #{f.fixed_in}", else: ""
     title = if f.title, do: " — #{escape_md(f.title)}", else: ""
 
-    "**#{sev}**#{pkg}#{id}#{fixed}#{title}"
+    "**#{sev}**#{pkg}#{id}#{fixed}#{title}#{accepted_suffix(f)}"
+  end
+
+  defp accepted_suffix(%Finding{accepted: true, until: until, reason: reason}),
+    do: " _(accepted until #{until}: #{escape_md(reason)})_"
+
+  defp accepted_suffix(%Finding{}), do: ""
+
+  defp accepted_count(%Report{} = report) do
+    case Report.accepted_findings(report) do
+      [] -> ""
+      accepted -> ", #{length(accepted)} accepted and not counted"
+    end
   end
 
   defp render_entry(%{} = e) do

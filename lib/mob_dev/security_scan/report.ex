@@ -7,7 +7,9 @@ defmodule MobDev.SecurityScan.Report do
 
   Severity rollup helpers (`severity_counts/1`, `worst_severity/1`)
   are colocated here so formatters and the `--strict` exit-code
-  logic agree on the math.
+  logic agree on the math. They count open findings only: a finding the
+  project's accept list covers (`MobDev.SecurityScan.AcceptList`) stays in
+  the report and never counts.
   """
 
   alias MobDev.SecurityScan.{Finding, LayerResult}
@@ -25,31 +27,44 @@ defmodule MobDev.SecurityScan.Report do
             project_root: nil,
             layers: []
 
-  @doc "Flatten findings across all layers."
+  @doc "Flatten findings across all layers, accepted ones included."
   @spec all_findings(t()) :: [Finding.t()]
   def all_findings(%__MODULE__{layers: layers}) do
     Enum.flat_map(layers, & &1.findings)
   end
 
+  @doc "The findings that count: every finding the accept list does not cover."
+  @spec open_findings(t()) :: [Finding.t()]
+  def open_findings(%__MODULE__{} = report) do
+    report |> all_findings() |> Enum.reject(& &1.accepted)
+  end
+
+  @doc "The findings the accept list covers, with their `reason` and `until`."
+  @spec accepted_findings(t()) :: [Finding.t()]
+  def accepted_findings(%__MODULE__{} = report) do
+    report |> all_findings() |> Enum.filter(& &1.accepted)
+  end
+
   @doc """
-  Count findings by severity across the report.
+  Count open findings by severity across the report.
   Returns a map keyed by `:critical`, `:high`, `:medium`, `:low`,
   `:unknown` — every key is present (zero if no findings at that level).
+  Accepted findings are not counted.
   """
   @spec severity_counts(t()) :: %{Finding.severity() => non_neg_integer()}
   def severity_counts(%__MODULE__{} = report) do
     base = %{critical: 0, high: 0, medium: 0, low: 0, unknown: 0}
 
     report
-    |> all_findings()
+    |> open_findings()
     |> Enum.reduce(base, fn %Finding{severity: sev}, acc ->
       Map.update(acc, sev, 1, &(&1 + 1))
     end)
   end
 
   @doc """
-  Worst severity present in the report. Returns `:none` when the
-  report has zero findings.
+  Worst severity among the open findings. Returns `:none` when the
+  report has none (accepted findings do not count).
   """
   @spec worst_severity(t()) :: Finding.severity() | :none
   def worst_severity(%__MODULE__{} = report) do

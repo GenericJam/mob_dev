@@ -10,7 +10,9 @@ every surface a Mob app actually compiles into the binary:
 | `mix mob.release --security-gate` | Release-time gate. Runs the scan, aborts the build on any critical/high/medium finding. |
 
 All three sit on top of the same scan engine — pick the wrapper
-that matches your trigger.
+that matches your trigger. A finding that does not apply to your app can
+be [accepted](#accepting-a-finding) in `mob.exs`, with a reason and an
+expiry date, instead of skipping its whole layer.
 
 ---
 
@@ -212,7 +214,9 @@ mix mob.release --ios --security-gate
 If the scan surfaces any critical/high/medium finding, the release
 aborts with exit code 1 — nothing is built, nothing is signed.
 Low/unknown findings are non-blocking (you can review them in
-`SECURITY_SCAN.md`).
+`SECURITY_SCAN.md`). [Accepted findings](#accepting-a-finding) do not
+abort the release either; the gate prints each one, with its date and
+reason, before the build starts.
 
 The same flag works alongside the existing release flags:
 
@@ -222,6 +226,104 @@ mix mob.release --ios --slim --security-gate
 
 The success printouts of `mix mob.release` mention `--security-gate`
 as a tip whenever the gate wasn't used, so the option stays visible.
+
+---
+
+## Accepting a finding
+
+Some findings do not apply to an app: an advisory in a code path the
+release never reaches, fixed in a runtime that is not out yet.
+`--skip <layer>` gets past it, and hides every other finding of that
+layer, including the ones that appear later. The accept list gets past
+that one advisory only, and only until a date:
+
+```elixir
+# mob.exs
+config :mob_dev,
+  security_scan: [
+    accept: [
+      %{
+        id: "CVE-2026-12345",
+        reason: "no Erlang distribution in a release",
+        until: ~D[2027-01-31]
+      },
+      %{
+        id: "CVE-2026-23456",
+        package: "otp/erts",
+        reason: "macOS file names only",
+        until: ~D[2027-01-31]
+      }
+    ]
+  ]
+```
+
+- `id` is the advisory id the finding shows in brackets (a CVE, a GHSA,
+  `OPENSSL-EOL-3.4`). The entry accepts every finding with that id, and
+  the id is matched exactly. A finding with no id cannot be accepted.
+- `package` (optional) narrows the entry to one package, as the report
+  prints it: `otp/erts`, `openssl`, `sqlite`, `plug`.
+- `reason` says why the finding does not apply, on one line. It is printed
+  with the finding in every report.
+- `until` is the last day the entry holds (a date, UTC). Pick the date by
+  which you expect the fix; renewing is an edit to `mob.exs`.
+
+All three of `id`, `reason` and `until` are required. An invalid list (a
+missing or misspelled key, a date written as a string, the same entry
+twice) stops the scan with an error naming the entry.
+
+An accepted finding stays in the report and no longer counts, so
+`--strict`, `mix mob.release --security-gate` and
+`mix mob.security_scan.log --strict` pass on it:
+
+```
+── accept_list ok
+  · 2 accept-list entries in mob.exs, 2 finding(s) accepted
+
+── accepted (2, not counted)
+  ▲ HIGH     otp/erts@17.1.1 [CVE-2026-12345] → fixed in 17.1.2
+      Distribution handshake …
+      accepted until 2027-01-31: no Erlang distribution in a release
+  ▲ MEDIUM   otp/erts@17.1.1 [CVE-2026-23456] → fixed in 17.1.2
+      Use-after-free in …
+      accepted until 2027-01-31: macOS file names only
+
+=== Summary ===
+  total findings: 0
+  0 critical  0 high  0 medium  0 low  0 unknown
+  accepted: 2 (not counted)
+```
+
+- **Terminal and markdown** list accepted findings in a section of their
+  own, with the reason and the date, outside their layer and the totals.
+- **JSON** keeps them in their layer with `"accepted": true`, `"reason"`
+  and `"until"`.
+- **`SECURITY_HISTORY.md`** keeps them under New / Still present, marked
+  `_(accepted until …: reason)_`. Accepting a finding does not move it to
+  Resolved; a fix does.
+
+The list reports on itself, as a layer named `accept_list`:
+
+- **An entry past its date fails.** It accepts nothing any more, so the
+  finding counts again, and the entry is a `:high` finding of its own
+  (`MOB-ACCEPT-EXPIRED-CVE-2026-12345`), even when the advisory is gone.
+  Renew the entry or remove it.
+- **An entry that matches no finding is a `⚠` note**, not a failure: the
+  advisory may be fixed (remove the entry), or this scan did not see it (a
+  layer whose tool is missing, a machine that caches only the Android
+  runtimes). The gate prints these notes when it passes.
+
+The list is read from `mob.exs` in the scanned directory (and what it
+imports, such as `mob.local.exs`), `--project-root` included. An `accept:`
+in an imported file replaces the one in `mob.exs`, it does not add to it:
+keep the list in `mob.exs`, where a renewal is reviewed.
+
+**Static-analysis findings.** The `c_source`, `kotlin_source` and
+`swift_source` layers report a rule, not an advisory: the id is the rule
+(`flawfinder/strcpy`) and the package is the file. An entry for a rule
+accepts every hit of it, the ones written after the entry too, until its
+date. Prefer fixing the code or the tool's own suppression for one line;
+if you do accept a rule, add `package:` with the file as the report
+prints it.
 
 ---
 

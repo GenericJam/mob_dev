@@ -576,6 +576,25 @@ mix mob.security_scan --strict                  # exit 1 if any high+ finding
 mix mob.security_scan --write-report SECURITY_SCAN.md   # also write a markdown report
 ```
 
+### Accepting a finding
+
+A finding that does not apply to the app can be accepted in `mob.exs`
+instead of skipping its whole layer:
+
+```elixir
+config :mob_dev,
+  security_scan: [
+    accept: [
+      %{id: "CVE-2026-12345", reason: "no Erlang distribution in a release", until: ~D[2027-01-31]}
+    ]
+  ]
+```
+
+It stays in the report, in a section of its own, and no longer fails
+`--strict` or `mix mob.release --security-gate`. After `until` the entry
+is a `:high` finding itself. See
+[the guide](guides/security_scan.md#accepting-a-finding).
+
 ### One-time tool installs
 
 Each layer soft-degrades when its scanner isn't installed. Install on
