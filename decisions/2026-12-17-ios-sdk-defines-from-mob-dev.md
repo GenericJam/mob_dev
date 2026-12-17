@@ -42,6 +42,10 @@ plugins' Swift: one module) and to every `xcrun cc` ObjC compile
 ObjC NIFs). The release reads `xcrun --sdk iphoneos --show-sdk-version`, the
 SDK its script's `xcrun -sdk iphoneos` resolves, and hands the script
 `MOB_IOS_SDK_DEFINES=-DMOB_IOS_SDK_27_1`, which goes on the same compiles.
+`MobDev.Plugin.IosLinkCheck`, which compiles other plugins' inline NIFs to
+see what they export, gives their ObjC sources the same defines, so a symbol
+a provider defines under `MOB_IOS_SDK_27_1` counts exactly as the app build
+sees it.
 
 Why mob_dev and not `build.zig` reading `<sdkroot>/SDKSettings.json`:
 
@@ -53,9 +57,12 @@ Why mob_dev and not `build.zig` reading `<sdkroot>/SDKSettings.json`:
   computation anyway. One implementation serves all three paths.
 - `mix mob.doctor` uses the same list. Its iPhone Duo row is OK only when the
   SDK's defines include `MOB_IOS_SDK_27_1` (`Toolchain.duo_supported?/2`), so
-  it cannot say "supported" for a build that compiles Duo code out, and it
+  it cannot say "supported" for an SDK that compiles Duo code out, and it
   names the define: `supported (Xcode 27.3, iOS SDK 27.3) — builds define
-  MOB_IOS_SDK_27_1`.
+  MOB_IOS_SDK_27_1`. When the project's `ios/build.zig` or
+  `ios/build_device.zig` doesn't take the option, the row is a warning
+  instead (`compiled out (…) — ios/build.zig doesn't take the ios_sdk_defines
+  option…`), since that build compiles the Duo code out whatever the SDK.
 
 **Names: one boolean per gate, cumulative.** `MOB_IOS_SDK_<MAJOR>_<MINOR>`,
 with `_<PATCH>` only for a gate that has one. Swift's `#if` can't compare an
@@ -80,7 +87,9 @@ only.
 
 **An unreadable SDK version fails the build.** The `sdkroot` just came from
 `xcrun --show-sdk-path`, so this only happens with a broken SDK. Building on
-with no defines would compile Duo code out silently.
+with no defines would compile Duo code out silently. The version is read
+right after the `sdkroot`, before the Elixir compile and the OTP and BEAM
+copies, so such a build stops at once.
 
 **Build files from before this change keep building, with the gated code
 compiled out.** Zig rejects a `-D` option the build file doesn't declare, so

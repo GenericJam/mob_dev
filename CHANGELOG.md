@@ -11,14 +11,18 @@
   `ios/build_device.zig` as `-Dios_sdk_defines`, which needs the build files
   of mob_new's next release; an app whose build files predate it still
   builds, with that code compiled out, and the build and `mix mob.doctor`
-  warn about each such file (mob_new's CHANGELOG lists the edits). See
+  warn about each such file (mob_new's CHANGELOG lists the edits). The
+  plugin link check compiles other plugins' ObjC NIFs with the same defines.
+  See
   `decisions/2026-12-17-ios-sdk-defines-from-mob-dev.md`.
 
 ### Changed
 
 - **`mix mob.doctor`'s iPhone Duo row reflects the build's switch.** It is
   OK only when the SDK compiles mob's Duo code in, and says so: "supported
-  (Xcode 27.3, iOS SDK 27.3) — builds define MOB_IOS_SDK_27_1". The warning
+  (Xcode 27.3, iOS SDK 27.3) — builds define MOB_IOS_SDK_27_1". It warns
+  instead when the app's `ios/build.zig` or `ios/build_device.zig` doesn't
+  take the defines, since that build compiles the Duo code out. The warning
   for an older Xcode says the Duo code is compiled out.
 
 ## [0.7.43] - 2026-12-17

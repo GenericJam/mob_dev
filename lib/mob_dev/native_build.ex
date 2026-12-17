@@ -2263,6 +2263,7 @@ defmodule MobDev.NativeBuild do
       project_swift_sources = project_swift_sources_arg(cfg)
 
       with {:ok, sdkroot} <- xcrun_sdk_path("iphonesimulator"),
+           {:ok, sdk_defines} <- ios_sdk_defines(sdkroot),
            :ok <- compile_elixir_for_ios(),
            :ok <- copy_app_beams(otp_root, app_module),
            :ok <- install_exqlite_otp_lib(otp_root),
@@ -2285,6 +2286,7 @@ defmodule MobDev.NativeBuild do
                otp_root,
                erts_vsn,
                sdkroot,
+               sdk_defines,
                inputs_dir,
                display_name,
                project_swift_sources,
@@ -3102,6 +3104,7 @@ defmodule MobDev.NativeBuild do
          otp_root,
          erts_vsn,
          sdkroot,
+         sdk_defines,
          inputs_dir,
          display_name,
          project_swift_sources,
@@ -3175,8 +3178,9 @@ defmodule MobDev.NativeBuild do
           val != "",
           do: "-D#{name}=#{val}"
 
-    with {:ok, sdk_args} <- ios_sdk_zig_args(sdkroot, "ios/build.zig"),
-         {:ok, nif_args} <- project_nif_zig_args(:ios_sim),
+    sdk_args = ios_sdk_zig_args(sdk_defines, "ios/build.zig")
+
+    with {:ok, nif_args} <- project_nif_zig_args(:ios_sim),
          {:ok, plugin_archives} <-
            build_plugin_static_archives(:ios_sim, :ios, otp_root, mob_dir: mob_dir) do
       args =
@@ -3205,18 +3209,21 @@ defmodule MobDev.NativeBuild do
   # passes as -Dsdkroot; the build files add `-D<name>` to every swiftc and
   # `xcrun cc` compile. decisions/2026-12-17-ios-sdk-defines-from-mob-dev.md.
 
-  defp ios_sdk_zig_args(sdkroot, build_file) do
-    with {:ok, version} <- MobDev.Toolchain.ios_sdk_version(sdkroot) do
-      defines = MobDev.Toolchain.ios_sdk_defines(version)
+  # Read next to the sdkroot, so a broken SDK stops the build before the BEAM
+  # and OTP copies.
+  defp ios_sdk_defines(sdkroot) do
+    with {:ok, version} <- MobDev.Toolchain.ios_sdk_version(sdkroot),
+         do: {:ok, MobDev.Toolchain.ios_sdk_defines(version)}
+  end
 
-      case ios_sdk_define_args(defines, File.read!(build_file)) do
-        {:ok, args} ->
-          {:ok, args}
+  defp ios_sdk_zig_args(sdk_defines, build_file) do
+    case ios_sdk_define_args(sdk_defines, File.read!(build_file)) do
+      {:ok, args} ->
+        args
 
-        :stale ->
-          IO.puts("  #{IO.ANSI.yellow()}#{ios_sdk_defines_warning(build_file)}#{IO.ANSI.reset()}")
-          {:ok, []}
-      end
+      :stale ->
+        IO.puts("  #{IO.ANSI.yellow()}#{ios_sdk_defines_warning(build_file)}#{IO.ANSI.reset()}")
+        []
     end
   end
 
@@ -4719,6 +4726,7 @@ defmodule MobDev.NativeBuild do
          erts_vsn,
          otp_release,
          sdkroot,
+         sdk_defines,
          epmd_build_src,
          inputs_dir,
          display_name,
@@ -4780,8 +4788,9 @@ defmodule MobDev.NativeBuild do
           val != "",
           do: "-D#{name}=#{val}"
 
-    with {:ok, sdk_args} <- ios_sdk_zig_args(sdkroot, "ios/build_device.zig"),
-         {:ok, nif_args} <- project_nif_zig_args(:ios_device),
+    sdk_args = ios_sdk_zig_args(sdk_defines, "ios/build_device.zig")
+
+    with {:ok, nif_args} <- project_nif_zig_args(:ios_device),
          {:ok, plugin_archives} <-
            build_plugin_static_archives(:ios_device, :ios, otp_root, mob_dir: mob_dir) do
       sqlite_args =
@@ -5100,6 +5109,7 @@ defmodule MobDev.NativeBuild do
          {:ok, nxeigen_archive} <- maybe_build_nxeigen(:ios_device),
          {:ok, tflite_build} <- maybe_build_tflite(:ios_device),
          {:ok, sdkroot} <- xcrun_sdk_path_device(),
+         {:ok, sdk_defines} <- ios_sdk_defines(sdkroot),
          erts_vsn = detect_erts_vsn(otp_root) || "erts-17.0",
          otp_release = detect_otp_release(otp_root) || "27",
          mob_dir = Path.expand(cfg[:mob_dir]),
@@ -5134,6 +5144,7 @@ defmodule MobDev.NativeBuild do
              erts_vsn,
              otp_release,
              sdkroot,
+             sdk_defines,
              epmd_build_src,
              inputs_dir,
              display_name,

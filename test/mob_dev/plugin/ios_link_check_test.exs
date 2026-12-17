@@ -158,6 +158,51 @@ defmodule MobDev.Plugin.IosLinkCheckTest do
       end
     end
 
+    test "a provider ObjC NIF is compiled with the SDK's defines, as the app build compiles it",
+         %{tmp_dir: tmp, otp: otp, mob: mob, spec: spec} do
+      # MOB-201: the app build compiles ObjC NIFs with -DMOB_IOS_SDK_27_1 on a
+      # 27.1+ SDK, so what the provider exports under that define is there.
+      provider = Path.join(tmp, "gated")
+      File.mkdir_p!(Path.join(provider, "priv/native/ios"))
+
+      File.write!(Path.join(provider, "priv/native/ios/gated_nif.m"), """
+      #import <Foundation/Foundation.h>
+      #ifdef MOB_IOS_SDK_27_1
+      int gated_hinge_angle(void) { return 1; }
+      #endif
+      """)
+
+      plugin =
+        {provider,
+         %{
+           name: :gated,
+           nifs: [%{module: :gated_nif, native_dir: "priv/native/ios", lang: :objc}]
+         }}
+
+      archive =
+        archive!(tmp, "uses_gated", """
+        extern int gated_hinge_angle(void);
+        int fixture_nif_nif_init(void) { return gated_hinge_angle(); }
+        """)
+
+      {:ok, version} = MobDev.Toolchain.ios_sdk_version("iphonesimulator")
+      gated? = "MOB_IOS_SDK_27_1" in MobDev.Toolchain.ios_sdk_defines(version)
+
+      result =
+        IosLinkCheck.check(spec, :ios_sim, archive, [],
+          otp_dir: otp,
+          mob_dir: mob,
+          plugin_sources: MobDev.Plugin.Merge.nif_sources([plugin], :ios)
+        )
+
+      if gated? do
+        assert result == :ok
+      else
+        assert {:error, msg} = result
+        assert msg =~ "_gated_hinge_angle"
+      end
+    end
+
     test "a provider NIF that doesn't compile fails the check, naming its source",
          %{tmp_dir: tmp, otp: otp, mob: mob, spec: spec} do
       provider = Path.join(tmp, "broken")
