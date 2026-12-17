@@ -24,11 +24,13 @@ defmodule Mix.Tasks.Mob.Adaptive do
       mix mob.adaptive keyboard               # connect a USB keyboard until Enter
 
   `PACKAGE` defaults to the current project's Android package; the app must
-  be running. Every command except `state` waits until the device shows the
-  change (the device-state service's posture, the display's rotation and
-  size, the app task's bounds) and fails, saying what the device reports,
-  if it does not within `--timeout` milliseconds (default 20000). It then
-  prints the new state.
+  be running. Every command except `state` waits until WindowManager shows
+  the change (the device-state service's posture, the display's rotation,
+  rotation lock, size and configuration, the app task's bounds) and fails,
+  saying what the device reports, if it does not within `--timeout`
+  milliseconds (default 20000, adb calls included). It then prints the new
+  state. It does not wait for the app itself to handle the change. A resize
+  that fails puts the previous display size back.
 
   `keyboard` connects a virtual USB keyboard (Android's `uinput`), waits for
   Enter, then disconnects it: the external-keyboard connect and disconnect of
@@ -160,7 +162,7 @@ defmodule Mix.Tasks.Mob.Adaptive do
     end
   end
 
-  defp execute(serial, :state, _opts), do: Adaptive.state(serial)
+  defp execute(serial, :state, opts), do: Adaptive.state(serial, opts)
   defp execute(serial, :fold, opts), do: Adaptive.fold(serial, opts)
   defp execute(serial, :unfold, opts), do: Adaptive.unfold(serial, opts)
   defp execute(serial, :half_open, opts), do: Adaptive.half_open(serial, opts)
@@ -170,7 +172,7 @@ defmodule Mix.Tasks.Mob.Adaptive do
   defp execute(serial, :reset_size, opts), do: Adaptive.reset_size(serial, opts)
 
   defp execute(serial, {:resize, spec}, opts) do
-    with {:ok, state} <- Adaptive.state(serial),
+    with {:ok, state} <- Adaptive.state(serial, opts),
          {:ok, size} <- Adaptive.parse_size_spec(spec, state) do
       Adaptive.resize(serial, size, opts)
     end

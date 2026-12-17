@@ -43,9 +43,12 @@ mix mob.adaptive unsplit
 mix mob.adaptive keyboard              # plug in a USB keyboard until Enter
 ```
 
-Each command waits until the device shows the change (the posture, the
-display's rotation and size, your app's task bounds, the keyboard in the input
-service) and fails with what the device reports if it does not. Pick the
+Each command waits until WindowManager shows the change (the posture, the
+display's rotation, rotation lock, size and configuration, your app's task
+bounds, the keyboard in the input service) and fails with what the device
+reports if it does not, within `--timeout` milliseconds, adb included. That is
+the system's side: your app may still be handling the change when the command
+returns, so check your app's own state after it. Pick the
 device with `--device`; without it the one connected emulator is used.
 
 From Elixir, the same controls are `MobDev.Adaptive`:

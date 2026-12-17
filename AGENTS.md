@@ -742,11 +742,13 @@ narrowing functions). Don't make them private:
 - `MobDev.Adaptive`'s pure kernel (`parse_state/1`, `parse_stack_list/1`,
   `parse_posture/1`, `parse_emu_reply/1`, `posture_settled?/3`,
   `size_settled?/2`, `config_current?/1`, `tasks_within_display?/1`,
-  `keyboard_listed?/1` and the command builders) and
-  `Mix.Tasks.Mob.Adaptive.parse_args/1`; `Emulators.create_plan/3`,
+  `keyboard_listed?/1`, `parse_user_rotation/1`, `rotation_settled?/2`,
+  `recovery_hint/2`, `run_with_timeout/3` and the command builders),
+  `Mix.Tasks.Mob.Adaptive.parse_args/1` and `Mix.Tasks.Mob.Emulators.parse_args/1`; `Emulators.create_plan/3`,
   `parse_device_ids/1`, `put_ini_key/3`, `parse_ini/1` and `find_sdk_tool/2`
   (MOB-621; fixtures are real `adb shell` output in
-  `test/fixtures/adaptive/`). See
+  `test/fixtures/adaptive/`; the flows are tested through the `:runner`,
+  `:clock`, `:sleep` and `:deps` options). See
   `decisions/2026-12-16-adaptive-test-loop-from-the-host.md`
 - `ReleaseAndroid.stage_and_zip/5`, `add_exqlite!/2` and `build_zip/5` (the
   Android release staging lifecycle, active-build exqlite copy and configured

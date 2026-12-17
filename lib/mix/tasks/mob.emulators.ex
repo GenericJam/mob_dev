@@ -74,22 +74,65 @@ defmodule Mix.Tasks.Mob.Emulators do
     create: :string,
     presets: :boolean,
     name: :string,
-    api: :integer,
+    api: :string,
     tag: :string
   ]
 
   @impl Mix.Task
   def run(args) do
-    {opts, _, _} = OptionParser.parse(args, switches: @switches)
-
-    cond do
-      opts[:create] -> do_create(opts)
-      opts[:presets] -> do_presets()
-      opts[:start] -> do_start(opts)
-      opts[:stop] -> do_stop(opts)
-      true -> do_list(opts)
+    case parse_args(args) do
+      {:ok, :create, opts} -> do_create(opts)
+      {:ok, :presets, _opts} -> do_presets()
+      {:ok, :start, opts} -> do_start(opts)
+      {:ok, :stop, opts} -> do_stop(opts)
+      {:ok, :list, opts} -> do_list(opts)
+      {:error, message} -> Mix.raise(message)
     end
   end
+
+  @actions [:create, :presets, :start, :stop, :list]
+
+  @doc false
+  # argv -> {action, opts}. Unknown options, bad values (`--api banana`),
+  # stray arguments and two actions at once are errors, not ignored.
+  @spec parse_args([String.t()]) :: {:ok, atom(), keyword()} | {:error, String.t()}
+  def parse_args(args) do
+    case OptionParser.parse(args, strict: @switches) do
+      {opts, [], []} ->
+        if opts[:api] && not Regex.match?(Regex.compile!("^\\d+(\\.\\d+)?$"), opts[:api]) do
+          {:error, "Invalid option(s): --api #{opts[:api]} (an API level like 36 or 37.0)"}
+        else
+          select_action(opts)
+        end
+
+      {_opts, [], invalid} ->
+        {:error, "Invalid option(s): #{Enum.map_join(invalid, ", ", &format_invalid/1)}"}
+
+      {_opts, rest, _} ->
+        {:error, "Unexpected argument(s): #{Enum.join(rest, " ")}"}
+    end
+  end
+
+  defp select_action(opts) do
+    create_only = Enum.filter([:name, :api, :tag], &Keyword.has_key?(opts, &1))
+
+    case Enum.filter(@actions, &Keyword.has_key?(opts, &1)) do
+      [_, _ | _] = many ->
+        {:error, "Pick one of #{Enum.map_join(many, ", ", &"--#{&1}")}."}
+
+      action when action != [:create] and create_only != [] ->
+        {:error, "#{Enum.map_join(create_only, ", ", &"--#{&1}")} only go with --create."}
+
+      [] ->
+        {:ok, :list, opts}
+
+      [action] ->
+        {:ok, action, opts}
+    end
+  end
+
+  defp format_invalid({switch, nil}), do: switch
+  defp format_invalid({switch, value}), do: "#{switch} #{value}"
 
   # ── List ──────────────────────────────────────────────────────────────────
 

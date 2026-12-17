@@ -36,19 +36,43 @@ controls:
 | control | mechanism | done when |
 |---|---|---|
 | fold / unfold / half-open | emulator console `fold`, `unfold`, `posture 2` | device-state committed `CLOSED` / `OPENED` / `HALF_OPENED`, and display 0 has moved screen |
-| rotate | `wm user-rotation lock N` / `free` | display 0 reports the rotation |
+| rotate | `wm user-rotation lock N` / `free` | display 0 reports the rotation and `wm user-rotation` the lock / `free` |
 | split / unsplit | WM Shell `splitscreen moveToSideStage` / `exitSplitScreen` (after starting a partner app) | the app's task is narrower or shorter than the display / covers it |
 | resize | `wm size WxH` / `reset` | override reported and display 0's `cur` size matches |
 | keyboard | `uinput -` registering a USB keyboard, closing stdin to unplug it | `dumpsys input` lists (or stops listing) it as an external keyboard |
 
 Every control polls one `adb shell` snapshot (device state, `wm size`, `wm
-density`, `dumpsys window displays`, `am stack list`) until its condition
-holds **and** display 0's configuration has caught up (dp size consistent with
-pixel size and density; no visible task reaching past the display). Each of
-those extra conditions is there because the first version returned too early
-on emulator 36.5: the posture commits about a second before display 0 moves to
-the other screen, and after `wm size` the display's `cur` changes before its
-configuration and the tasks' bounds do.
+density`, `wm user-rotation`, `dumpsys window displays`, `am stack list`) until
+its condition holds **and** WindowManager's view of display 0 has caught up (dp
+size consistent with pixel size and density; no visible task reaching past the
+display). Each of those extra conditions is there because the first version
+returned too early on emulator 36.5: the posture commits about a second before
+display 0 moves to the other screen, and after `wm size` the display's `cur`
+changes before its configuration and the tasks' bounds do. This is
+WindowManager's state, not the app's: nothing here waits for the app to handle
+the configuration change or draw its new layout. A test that needs that reads
+it from the app (for example over distribution) after the control returns.
+
+The snapshot is strict. Each probe is followed by its own exit status, so a
+probe that fails is an error rather than an empty field, and a snapshot missing
+any field the readiness checks use (posture, sizes, density, rotation and its
+lock, display 0's configuration) is an error. While waiting, a failed snapshot
+is retried (the device may be mid-transition) but never counts as done.
+
+`:timeout` bounds the whole call. Every adb call runs in a port with what is
+left of the deadline and is killed with its OS process when it runs out, so a
+hung adb or device cannot hold a test past its timeout. The runner, the clock
+and the sleep are options, which is how the tests drive whole flows
+(transitions, timeouts, failed probes, KO replies) against a scripted adb.
+
+A resize that does not take effect puts the previous size back (the previous
+override, or none) under its own deadline, and says so; if that fails too, the
+error names the `adb … wm size` command that does. `--create` removes an AVD
+that avdmanager created but that failed configuration or verification (or
+names the `avdmanager delete avd` command), so a retry is not refused as
+"already exists". `mix mob.emulators` parses strictly: unknown options, bad
+values (`--api banana`), stray arguments, two actions, and `--name`/`--api`/
+`--tag` without `--create` are errors.
 
 Rotation uses `wm user-rotation` rather than the console's `rotate` (a
 relative quarter turn of the virtual sensor): it is absolute, idempotent and
@@ -78,5 +102,9 @@ first.
   turns a silent change into an error.
 - **Rotation locks and size overrides persist on the device.** The task only
   acts on a physical device when it is named with `--device`.
+- **No API 37 fixture yet.** The API 37.0 system image requires emulator 37.x,
+  and updating the shared emulator package while other emulators run on the
+  machine was not safe; the fixtures are API 35 and 36. Add API 37 ones with
+  MOB-619.
 - **cmdline-tools 24 or newer** is needed for `foldable_1_1` and
   `foldable_4_3`; older tools get the `sdkmanager "cmdline-tools;latest"` hint.

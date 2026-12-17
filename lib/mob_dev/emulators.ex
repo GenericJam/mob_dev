@@ -158,28 +158,71 @@ defmodule MobDev.Emulators do
   """
   @spec create_android(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def create_android(preset_id, opts \\ []) do
-    with {:ok, sdk} <- sdk_root(),
-         {:ok, avdmanager} <- find_sdk_tool(sdk, "avdmanager"),
-         {:ok, existing} <- list_android(),
-         {:ok, devices} <- avdmanager_device_ids(avdmanager),
+    with {:ok, deps} <- create_deps(opts),
+         {:ok, devices} <- avdmanager_device_ids(deps),
+         {:ok, existing} <- deps.list_avds.(),
          env = %{
-           sdk: sdk,
-           abi: opts[:abi] || host_abi(),
-           sdkmanager: sdk_tool_or_name(sdk, "sdkmanager"),
-           existing: Enum.map(existing, & &1.name),
+           sdk: deps.sdk,
+           abi: opts[:abi] || deps.abi,
+           sdkmanager: deps.sdkmanager,
+           existing: existing,
            devices: devices,
-           image_installed?: &File.exists?(Path.join(&1, "system.img"))
+           image_installed?: deps.image_installed?
          },
          {:ok, plan} <- create_plan(preset_id, opts, env),
-         :ok <- run_avdmanager_create(avdmanager, plan.args),
-         :ok <- set_hardware_keyboard(plan.name),
-         {:ok, avd} <- verify_created(plan) do
-      {:ok,
-       Map.put(
-         avd,
-         :fold_states?,
-         File.dir?(Path.join([plan.image_dir, "data", "misc", plan.preset.device]))
-       )}
+         :ok <- run_avdmanager_create(deps, plan.args) do
+      case configure_and_verify(deps, plan) do
+        {:ok, avd} ->
+          fold_dir = Path.join([plan.image_dir, "data", "misc", plan.preset.device])
+          {:ok, Map.put(avd, :fold_states?, deps.dir?.(fold_dir))}
+
+        {:error, reason} ->
+          {:error, reason <> "; " <> remove_partial(deps, plan.name)}
+      end
+    end
+  end
+
+  # What `create_android/2` touches outside itself. `opts[:deps]` replaces
+  # it whole in tests: `cmd` (exe, args -> {output, status}), `list_avds`,
+  # `image_installed?`, `dir?`, and the paths.
+  defp create_deps(opts) do
+    case Keyword.fetch(opts, :deps) do
+      {:ok, deps} ->
+        {:ok, deps}
+
+      :error ->
+        with {:ok, sdk} <- sdk_root(),
+             {:ok, avdmanager} <- find_sdk_tool(sdk, "avdmanager") do
+          {:ok,
+           %{
+             sdk: sdk,
+             avdmanager: avdmanager,
+             sdkmanager: sdk_tool_or_name(sdk, "sdkmanager"),
+             abi: host_abi(),
+             avd_home: avd_home(),
+             cmd: &run_cmd/2,
+             list_avds: &list_android_names/0,
+             image_installed?: &File.exists?(Path.join(&1, "system.img")),
+             dir?: &File.dir?/1
+           }}
+        end
+    end
+  end
+
+  defp list_android_names do
+    with {:ok, avds} <- list_android(), do: {:ok, Enum.map(avds, & &1.name)}
+  end
+
+  defp configure_and_verify(deps, plan) do
+    with :ok <- set_hardware_keyboard(deps, plan.name), do: verify_created(deps, plan)
+  end
+
+  # A failure after avdmanager created the AVD leaves one the next run
+  # refuses as existing: remove it, or say how.
+  defp remove_partial(deps, name) do
+    case deps.cmd.(deps.avdmanager, ["delete", "avd", "-n", name]) do
+      {_, 0} -> "removed the partly created AVD #{name}"
+      {_, _} -> "remove the partly created AVD with `#{deps.avdmanager} delete avd -n #{name}`"
     end
   end
 
@@ -247,8 +290,8 @@ defmodule MobDev.Emulators do
     |> Enum.reject(&(&1 == "" or String.starts_with?(&1, ["Warning:", "Error:"])))
   end
 
-  defp avdmanager_device_ids(avdmanager) do
-    case run_cmd(avdmanager, ["list", "device", "-c"]) do
+  defp avdmanager_device_ids(deps) do
+    case deps.cmd.(deps.avdmanager, ["list", "device", "-c"]) do
       {output, 0} -> {:ok, parse_device_ids(output)}
       {output, _} -> {:error, "avdmanager list device failed: #{String.trim(output)}"}
     end
@@ -258,21 +301,26 @@ defmodule MobDev.Emulators do
   # on stdin; System.cmd cannot write stdin, so answer through sh. The
   # arguments travel as positional parameters, never through the shell
   # string.
-  defp run_avdmanager_create(avdmanager, args) do
-    case System.cmd("sh", ["-c", ~s(printf 'no\\n' | "$0" "$@"), avdmanager | args],
-           stderr_to_stdout: true
-         ) do
+  defp run_avdmanager_create(deps, args) do
+    case deps.cmd.("sh", ["-c", ~s(printf 'no\\n' | "$0" "$@"), deps.avdmanager | args]) do
       {_, 0} -> :ok
       {output, _} -> {:error, "avdmanager create avd failed: #{String.trim(output)}"}
     end
   end
 
-  defp set_hardware_keyboard(name) do
-    path = avd_config_path(name)
+  defp set_hardware_keyboard(deps, name) do
+    path = avd_config_path(deps.avd_home, name)
 
     case File.read(path) do
-      {:ok, ini} -> File.write(path, put_ini_key(ini, "hw.keyboard", "yes"))
+      {:ok, ini} -> write_config(path, put_ini_key(ini, "hw.keyboard", "yes"))
       {:error, reason} -> {:error, "could not read #{path}: #{:file.format_error(reason)}"}
+    end
+  end
+
+  defp write_config(path, ini) do
+    case File.write(path, ini) do
+      :ok -> :ok
+      {:error, reason} -> {:error, "could not write #{path}: #{:file.format_error(reason)}"}
     end
   end
 
@@ -308,11 +356,11 @@ defmodule MobDev.Emulators do
 
   # The effect, not avdmanager's exit code: the emulator lists the AVD and
   # its config names the preset's device and image.
-  defp verify_created(plan) do
-    path = avd_config_path(plan.name)
+  defp verify_created(deps, plan) do
+    path = avd_config_path(deps.avd_home, plan.name)
 
-    with {:ok, avds} <- list_android(),
-         true <- Enum.any?(avds, &(&1.name == plan.name)) || :not_listed,
+    with {:ok, avds} <- deps.list_avds.(),
+         true <- plan.name in avds || :not_listed,
          {:ok, ini} <- File.read(path) do
       config = parse_ini(ini)
       image = plan.package |> String.split(";") |> tl() |> Enum.join("/")
@@ -337,8 +385,8 @@ defmodule MobDev.Emulators do
   end
 
   @doc false
-  @spec avd_config_path(String.t()) :: String.t()
-  def avd_config_path(name), do: Path.join([avd_home(), "#{name}.avd", "config.ini"])
+  @spec avd_config_path(String.t(), String.t()) :: String.t()
+  def avd_config_path(home, name), do: Path.join([home, "#{name}.avd", "config.ini"])
 
   defp avd_home do
     cond do

@@ -2,53 +2,66 @@ defmodule MobDev.Adaptive do
   @moduledoc """
   Drives the configuration changes of Google's adaptive-app quality tests on
   a booted Android device from the host: fold, unfold and half-open a
-  foldable emulator, rotate, enter and leave split screen, and resize the
-  display.
+  foldable emulator, rotate, enter and leave split screen, resize the
+  display, and plug in a USB keyboard.
 
   Backs `mix mob.adaptive`, and is meant to be called from tests and agents
-  too: every function takes an adb serial and returns `{:ok, state}` or
-  `{:error, reason}`.
+  too: every function takes an adb serial and returns `{:ok, state}` (or
+  `:ok`) or `{:error, reason}`. Needs Android 12 (API 31) or newer, for the
+  device-state service.
 
   Each control checks its effect, not adb's exit code: after issuing the
-  command it re-reads the device (`state/1`) until the change shows, and
-  returns an error naming what it saw when it does not within the timeout
-  (`:timeout` option, default 20 000 ms). `adb emu` exits 0 even when the
-  emulator console answers `KO:`, so its reply is parsed as well.
+  command it re-reads the device (`state/2`) until WindowManager shows the
+  change, and returns an error naming what it saw when it does not within
+  `:timeout` milliseconds (default 20 000). The timeout bounds the whole
+  call, adb included: an adb that does not answer is killed when the time is
+  up. "Shows the change" means the device-state service, the default
+  display's rotation, size and configuration, and the task bounds; it does
+  not mean the app has finished handling the change or drawn its new layout.
 
-  What each control uses, and what it checks:
+  What each control uses, and what it waits for:
 
     * `fold/2`, `unfold/2`, `half_open/2` — emulator console `fold`, `unfold`,
-      `posture 2`; the device-state service's committed state becomes
-      `CLOSED`, `OPENED`, `HALF_OPENED`. Emulators only.
-    * `rotate/3` — `wm user-rotation lock N` (`free` for `:auto`); the
-      default display's rotation becomes N.
+      `posture 2` (`adb emu` exits 0 on a `KO:` reply, so the reply is
+      parsed); the committed device state becomes `CLOSED`, `OPENED`,
+      `HALF_OPENED` and the default display has moved screen. Emulators only.
+    * `rotate/3` — `wm user-rotation lock N`; the default display reports the
+      rotation. `:auto` runs `wm user-rotation free` and waits until the
+      rotation is reported free.
     * `split/3`, `unsplit/3` — the WM Shell's `splitscreen moveToSideStage`
       and `exitSplitScreen`; the app's task gets bounds narrower than the
       display, or the full display back.
     * `resize/3`, `reset_size/2` — `wm size WxH` and `wm size reset`; the
-      default display's current size becomes WxH. This resizes the whole
-      display, which the app sees as a window resize (new
+      default display's size becomes WxH. This resizes the whole display,
+      which the app sees as a window resize (new
       `screenWidthDp`/`smallestScreenWidthDp`); it is not a freeform window.
+      A resize that does not take effect puts the previous size back.
     * `attach_keyboard/2`, `detach_keyboard/2` — a virtual USB keyboard
       through the `uinput` shell command; the input service lists it as an
       external keyboard, then stops listing it.
 
-  The pure kernel (`parse_state/1`, `parse_emu_reply/1`, `parse_size_spec/2`
-  and the command builders) is public for testing.
+  Options every control takes: `:timeout`, and for tests `:runner` (called
+  with the full adb argv, `-s serial` included, and the milliseconds left;
+  returns `{:ok, output}` or `{:error, reason}`), `:clock` (milliseconds) and
+  `:sleep`.
   """
 
   @separator "@@MOB@@"
 
-  @state_script Enum.join(
-                  [
-                    "cmd device_state state",
-                    "wm size",
-                    "wm density",
-                    "dumpsys window displays",
-                    "am stack list"
-                  ],
-                  "; echo #{@separator}; "
-                )
+  @probes [
+    {:device_state, "cmd device_state state"},
+    {:wm_size, "wm size"},
+    {:wm_density, "wm density"},
+    {:user_rotation, "wm user-rotation"},
+    {:displays, "dumpsys window displays"},
+    {:stacks, "am stack list"}
+  ]
+
+  # Each probe is followed by a marker carrying its exit status, so a probe
+  # that fails is seen as failed instead of as an empty section.
+  @state_script Enum.map_join(@probes, "; ", fn {_, cmd} ->
+                  ~s(#{cmd}; echo "#{@separator} $?")
+                end)
 
   @posture_names %{
     "CLOSED" => :closed,
@@ -60,10 +73,13 @@ defmodule MobDev.Adaptive do
   }
 
   @default_partner "com.android.settings"
+  @default_timeout 20_000
+  @poll_interval 300
 
   defstruct [
     :posture,
     :rotation,
+    :user_rotation,
     :display_size,
     :physical_size,
     :override_size,
@@ -78,18 +94,19 @@ defmodule MobDev.Adaptive do
           component: String.t(),
           package: String.t() | nil,
           display: non_neg_integer() | nil,
-          bounds: {integer(), integer(), integer(), integer()} | nil,
+          bounds: {integer(), integer(), integer(), integer()},
           visible: boolean()
         }
 
   @type t :: %__MODULE__{
-          posture: atom() | String.t() | nil,
-          rotation: 0 | 90 | 180 | 270 | nil,
-          display_size: {pos_integer(), pos_integer()} | nil,
-          physical_size: {pos_integer(), pos_integer()} | nil,
+          posture: atom() | String.t(),
+          rotation: 0 | 90 | 180 | 270,
+          user_rotation: :free | {:lock, 0 | 90 | 180 | 270},
+          display_size: {pos_integer(), pos_integer()},
+          physical_size: {pos_integer(), pos_integer()},
           override_size: {pos_integer(), pos_integer()} | nil,
-          density: pos_integer() | nil,
-          screen_dp: %{sw: integer(), w: integer(), h: integer()} | nil,
+          density: pos_integer(),
+          screen_dp: %{sw: integer(), w: integer(), h: integer()},
           orientation: :portrait | :landscape | nil,
           tasks: [task_info()]
         }
@@ -97,55 +114,104 @@ defmodule MobDev.Adaptive do
   # ── State ─────────────────────────────────────────────────────────────────
 
   @doc """
-  Reads the default display's posture, rotation, size, density and
-  configuration, and the activity tasks, in one `adb shell` call.
+  Reads the default display's posture, rotation (and whether it is locked),
+  size, density and configuration, and the activity tasks, in one
+  `adb shell` call.
 
   `posture` is the device-state service's committed state: `:opened`,
   `:half_opened`, `:closed`, `:rear_display`, or `:default` on a device with
   no fold states (a tablet, or a foldable profile the system image has no
   device-state configuration for).
+
+  A probe that fails, or output missing any of these, is an error.
   """
-  @spec state(String.t()) :: {:ok, t()} | {:error, String.t()}
-  def state(serial) do
-    case adb(serial, ["shell", @state_script]) do
-      {:ok, output} -> {:ok, parse_state(output)}
-      error -> error
-    end
-  end
+  @spec state(String.t(), keyword()) :: {:ok, t()} | {:error, String.t()}
+  def state(serial, opts \\ []), do: serial |> context(opts) |> snapshot()
 
   @doc false
   @spec state_script() :: String.t()
   def state_script, do: @state_script
 
   @doc false
-  @spec parse_state(String.t()) :: t()
+  @spec parse_state(String.t()) :: {:ok, t()} | {:error, String.t()}
   def parse_state(output) do
-    sections = output |> String.replace("\r\n", "\n") |> String.split(@separator)
-    [device_state, wm_size, wm_density, displays, stacks] = pad_sections(sections, 5)
-    display = display_section(displays, 0)
+    with {:ok, sections} <- split_sections(output) do
+      display = display_section(sections.displays, 0)
 
-    %__MODULE__{
-      posture: parse_posture(device_state),
-      physical_size: capture_size(wm_size, "Physical size: (\\d+)x(\\d+)"),
-      override_size: capture_size(wm_size, "Override size: (\\d+)x(\\d+)"),
-      density:
-        capture_int(wm_density, "Override density: (\\d+)") ||
-          capture_int(wm_density, "Physical density: (\\d+)"),
-      display_size: capture_size(display, " cur=(\\d+)x(\\d+)"),
-      rotation: capture_int(display, "mDisplayRotation=ROTATION_(\\d+)"),
-      screen_dp: parse_screen_dp(display),
-      orientation: parse_orientation(display),
-      tasks: parse_stack_list(stacks)
-    }
+      state = %__MODULE__{
+        posture: parse_posture(sections.device_state),
+        physical_size: capture_size(sections.wm_size, "Physical size: (\\d+)x(\\d+)"),
+        override_size: capture_size(sections.wm_size, "Override size: (\\d+)x(\\d+)"),
+        density:
+          capture_int(sections.wm_density, "Override density: (\\d+)") ||
+            capture_int(sections.wm_density, "Physical density: (\\d+)"),
+        user_rotation: parse_user_rotation(sections.user_rotation),
+        display_size: capture_size(display, " cur=(\\d+)x(\\d+)"),
+        rotation: capture_int(display, "mDisplayRotation=ROTATION_(\\d+)"),
+        screen_dp: parse_screen_dp(display),
+        orientation: parse_orientation(display),
+        tasks: parse_stack_list(sections.stacks)
+      }
+
+      require_complete(state)
+    end
   end
 
-  defp pad_sections(sections, n), do: Enum.take(sections ++ List.duplicate("", n), n)
+  defp split_sections(output) do
+    parts =
+      Regex.scan(
+        Regex.compile!("(.*?)#{@separator} (\\d+)\\r?\\n?", "s"),
+        String.replace(output, "\r\n", "\n")
+      )
+
+    names = Enum.map(@probes, &elem(&1, 0))
+
+    cond do
+      length(parts) != length(@probes) ->
+        {:error, "incomplete state probe: #{length(parts)} of #{length(@probes)} sections"}
+
+      failed = Enum.find(Enum.zip(@probes, parts), fn {_, [_, _, status]} -> status != "0" end) ->
+        {{_, cmd}, [_, body, status]} = failed
+        {:error, "`#{cmd}` exited #{status}: #{String.trim(body)}"}
+
+      true ->
+        {:ok, Map.new(Enum.zip(names, Enum.map(parts, fn [_, body, _] -> body end)))}
+    end
+  end
+
+  @required [
+    :posture,
+    :physical_size,
+    :density,
+    :user_rotation,
+    :display_size,
+    :rotation,
+    :screen_dp
+  ]
+
+  defp require_complete(state) do
+    case Enum.filter(@required, &is_nil(Map.fetch!(state, &1))) do
+      [] -> {:ok, state}
+      missing -> {:error, "state probe output has no #{Enum.join(missing, ", ")}"}
+    end
+  end
 
   @doc false
   @spec parse_posture(String.t()) :: atom() | String.t() | nil
   def parse_posture(output) do
     case Regex.run(Regex.compile!("Committed state: DeviceState\\{[^}]*name='([A-Z_]+)'"), output) do
       [_, name] -> Map.get(@posture_names, name, name)
+      _ -> nil
+    end
+  end
+
+  @doc false
+  # `wm user-rotation` prints `free` or `lock N` (N a quarter-turn index).
+  @spec parse_user_rotation(String.t()) :: :free | {:lock, 0 | 90 | 180 | 270} | nil
+  def parse_user_rotation(output) do
+    case String.trim(output) do
+      "free" -> :free
+      "lock " <> n when n in ["0", "1", "2", "3"] -> {:lock, String.to_integer(n) * 90}
       _ -> nil
     end
   end
@@ -242,8 +308,6 @@ defmodule MobDev.Adaptive do
     end
   end
 
-  def split?(%__MODULE__{}, _package), do: false
-
   # ── Fold and posture ──────────────────────────────────────────────────────
 
   @doc "Folds a foldable emulator (console `fold`); waits for posture `:closed`."
@@ -265,12 +329,14 @@ defmodule MobDev.Adaptive do
   def posture_command(:half_opened), do: ["emu", "posture", "2"]
 
   defp posture(serial, target, opts) do
+    ctx = context(serial, opts)
+
     with :ok <- require_emulator(serial),
-         {:ok, before} <- state(serial),
+         {:ok, before} <- snapshot(ctx),
          :ok <- require_foldable(before),
-         {:ok, reply} <- adb(serial, posture_command(target)),
+         {:ok, reply} <- call(ctx, posture_command(target)),
          :ok <- parse_emu_reply(reply) do
-      await(serial, opts, "posture #{target}", &posture_settled?(&1, before, target))
+      await(ctx, "posture #{target}", &posture_settled?(&1, before, target))
     end
   end
 
@@ -317,18 +383,18 @@ defmodule MobDev.Adaptive do
   # ── Rotation ──────────────────────────────────────────────────────────────
 
   @doc """
-  Locks the display rotation to 0, 90, 180 or 270 degrees, or hands it back
-  to the sensor with `:auto`. Waits until the default display reports the
-  rotation (`:auto` returns the state after the command).
+  Locks the display rotation to 0, 90, 180 or 270 degrees and waits until
+  the default display reports it, or hands rotation back to the sensor with
+  `:auto` and waits until `wm user-rotation` reports it free.
   """
   @spec rotate(String.t(), 0 | 90 | 180 | 270 | :auto, keyword()) ::
           {:ok, t()} | {:error, String.t()}
   def rotate(serial, degrees, opts \\ []) do
+    ctx = context(serial, opts)
+
     with {:ok, args} <- rotate_command(degrees),
-         {:ok, _} <- adb(serial, args) do
-      if degrees == :auto,
-        do: state(serial),
-        else: await(serial, opts, "rotation #{degrees}", &(&1.rotation == degrees))
+         {:ok, _} <- call(ctx, args) do
+      await(ctx, "rotation #{degrees}", &rotation_settled?(&1, degrees))
     end
   end
 
@@ -341,6 +407,13 @@ defmodule MobDev.Adaptive do
 
   def rotate_command(other),
     do: {:error, "rotation must be 0, 90, 180, 270 or auto, got #{inspect(other)}"}
+
+  @doc false
+  @spec rotation_settled?(t(), 0 | 90 | 180 | 270 | :auto) :: boolean()
+  def rotation_settled?(%__MODULE__{user_rotation: lock}, :auto), do: lock == :free
+
+  def rotation_settled?(%__MODULE__{rotation: rotation, user_rotation: lock}, degrees),
+    do: rotation == degrees and lock == {:lock, degrees}
 
   # ── Split screen ──────────────────────────────────────────────────────────
 
@@ -355,16 +428,17 @@ defmodule MobDev.Adaptive do
   """
   @spec split(String.t(), String.t(), keyword()) :: {:ok, t()} | {:error, String.t()}
   def split(serial, package, opts \\ []) do
+    ctx = context(serial, opts)
     partner = Keyword.get(opts, :with, @default_partner)
 
     with {:ok, position} <- split_position(Keyword.get(opts, :position, :right)),
-         {:ok, before} <- state(serial),
+         {:ok, before} <- snapshot(ctx),
          {:ok, %{id: task_id}} <- require_task(before, package),
-         {:ok, activity} <- launcher_activity(serial, partner),
-         {:ok, _} <- adb(serial, ["shell", "am", "start", "-W", "-n", activity]),
+         {:ok, activity} <- launcher_activity(ctx, partner),
+         {:ok, _} <- call(ctx, ["shell", "am", "start", "-W", "-n", activity]),
          {:ok, _} <-
-           adb(serial, wm_shell(["splitscreen", "moveToSideStage", "#{task_id}", position])) do
-      await(serial, opts, "#{package} in split screen", &split?(&1, package))
+           call(ctx, wm_shell(["splitscreen", "moveToSideStage", "#{task_id}", position])) do
+      await(ctx, "#{package} in split screen", &split?(&1, package))
     end
   end
 
@@ -374,10 +448,12 @@ defmodule MobDev.Adaptive do
   """
   @spec unsplit(String.t(), String.t(), keyword()) :: {:ok, t()} | {:error, String.t()}
   def unsplit(serial, package, opts \\ []) do
-    with {:ok, before} <- state(serial),
+    ctx = context(serial, opts)
+
+    with {:ok, before} <- snapshot(ctx),
          {:ok, %{id: task_id}} <- require_task(before, package),
-         {:ok, _} <- adb(serial, wm_shell(["splitscreen", "exitSplitScreen", "#{task_id}"])) do
-      await(serial, opts, "#{package} full screen", fn state ->
+         {:ok, _} <- call(ctx, wm_shell(["splitscreen", "exitSplitScreen", "#{task_id}"])) do
+      await(ctx, "#{package} full screen", fn state ->
         match?(%{visible: true}, app_task(state, package)) and not split?(state, package)
       end)
     end
@@ -403,21 +479,14 @@ defmodule MobDev.Adaptive do
     end
   end
 
-  defp launcher_activity(serial, package) do
-    args = [
-      "shell",
-      "cmd",
-      "package",
-      "resolve-activity",
-      "--brief",
-      "-c",
-      "android.intent.category.LAUNCHER",
-      package
-    ]
+  defp launcher_activity(ctx, package) do
+    args =
+      ~w(shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER) ++
+        [package]
 
-    with {:ok, output} <- adb(serial, args) do
+    with {:ok, output} <- call(ctx, args) do
       case parse_resolved_activity(output) do
-        nil -> {:error, "#{package} has no launcher activity on #{serial}"}
+        nil -> {:error, "#{package} has no launcher activity on #{ctx.serial}"}
         activity -> {:ok, activity}
       end
     end
@@ -440,29 +509,84 @@ defmodule MobDev.Adaptive do
   Overrides the default display's size to `{width, height}` pixels (in the
   display's natural orientation, as `wm size` takes it). Waits until the
   display reports it.
+
+  When it does not take effect, the size the display had before (its
+  previous override, or none) is put back, and the error says whether that
+  worked; if it did not, it names the command that does.
   """
   @spec resize(String.t(), {pos_integer(), pos_integer()}, keyword()) ::
           {:ok, t()} | {:error, String.t()}
   def resize(serial, {w, h} = size, opts \\ []) when w > 0 and h > 0 do
-    with {:ok, _} <- adb(serial, ["shell", "wm", "size", "#{w}x#{h}"]) do
-      await(serial, opts, "display size #{w}x#{h}", &size_settled?(&1, size))
+    ctx = context(serial, opts)
+
+    with {:ok, before} <- snapshot(ctx) do
+      result =
+        with {:ok, _} <- call(ctx, ["shell", "wm", "size", "#{w}x#{h}"]) do
+          await(ctx, "display size #{w}x#{h}", &size_settled?(&1, size))
+        end
+
+      case result do
+        {:ok, state} ->
+          {:ok, state}
+
+        {:error, reason} ->
+          {:error, reason <> "; " <> restore_size(serial, before.override_size, opts)}
+      end
     end
   end
 
-  @doc "Removes a `resize/3` override. Waits until no override is reported."
+  @doc """
+  Removes a `resize/3` override. Waits until no override is reported; on
+  failure the error names the command that removes it.
+  """
   @spec reset_size(String.t(), keyword()) :: {:ok, t()} | {:error, String.t()}
   def reset_size(serial, opts \\ []) do
-    with {:ok, _} <- adb(serial, ["shell", "wm", "size", "reset"]) do
-      await(serial, opts, "display size reset", &size_settled?(&1, nil))
+    ctx = context(serial, opts)
+
+    result =
+      with {:ok, _} <- call(ctx, ["shell", "wm", "size", "reset"]) do
+        await(ctx, "display size reset", &size_settled?(&1, nil))
+      end
+
+    case result do
+      {:ok, state} -> {:ok, state}
+      {:error, reason} -> {:error, reason <> "; " <> recovery_hint(serial, nil)}
+    end
+  end
+
+  # A failed resize must not leave the override it set behind. This gets its
+  # own deadline: the resize's is spent by the time we get here.
+  defp restore_size(serial, previous, opts) do
+    ctx = context(serial, opts)
+
+    args =
+      case previous do
+        nil -> ["shell", "wm", "size", "reset"]
+        {w, h} -> ["shell", "wm", "size", "#{w}x#{h}"]
+      end
+
+    with {:ok, _} <- call(ctx, args),
+         {:ok, _} <- await(ctx, "display size restore", &size_settled?(&1, previous)) do
+      "put the previous display size back"
+    else
+      {:error, _} -> recovery_hint(serial, previous)
     end
   end
 
   @doc false
-  # `wm size` reports the override at once; the display (which is what the
-  # app gets) follows, in either orientation.
+  @spec recovery_hint(String.t(), {pos_integer(), pos_integer()} | nil) :: String.t()
+  def recovery_hint(serial, nil),
+    do: "the display may keep the override; run `adb -s #{serial} shell wm size reset`"
+
+  def recovery_hint(serial, {w, h}),
+    do: "the display may keep the override; run `adb -s #{serial} shell wm size #{w}x#{h}`"
+
+  @doc false
+  # `wm size` reports the override at once; the display follows, in either
+  # orientation.
   @spec size_settled?(t(), {pos_integer(), pos_integer()} | nil) :: boolean()
   def size_settled?(%__MODULE__{override_size: override} = state, size) do
-    {w, h} = size || state.physical_size || {nil, nil}
+    {w, h} = size || state.physical_size
     override == size and state.display_size in [{w, h}, {h, w}]
   end
 
@@ -473,7 +597,7 @@ defmodule MobDev.Adaptive do
   """
   @spec parse_size_spec(String.t(), t()) ::
           {:ok, {pos_integer(), pos_integer()}} | {:error, String.t()}
-  def parse_size_spec(spec, %__MODULE__{} = state) do
+  def parse_size_spec(spec, %__MODULE__{physical_size: {_, h}, density: dpi}) do
     spec = String.trim(spec)
 
     cond do
@@ -481,25 +605,16 @@ defmodule MobDev.Adaptive do
         [_, w, h] = match
         positive({to_int(w), to_int(h)}, spec)
 
-      match = Regex.run(Regex.compile!("^(\\d+)(dp)?$"), spec) ->
-        width_spec(match, state, spec)
+      match = Regex.run(Regex.compile!("^(\\d+)dp$"), spec) ->
+        positive({round(to_int(Enum.at(match, 1)) * dpi / 160), h}, spec)
+
+      match = Regex.run(Regex.compile!("^(\\d+)$"), spec) ->
+        positive({to_int(Enum.at(match, 1)), h}, spec)
 
       true ->
         {:error, "size must be WIDTHxHEIGHT, WIDTH (pixels) or WIDTHdp, got #{inspect(spec)}"}
     end
   end
-
-  defp width_spec(_match, %__MODULE__{physical_size: nil}, spec),
-    do: {:error, "cannot resolve #{inspect(spec)}: the physical display size is unknown"}
-
-  defp width_spec([_, w], %__MODULE__{physical_size: {_, h}}, spec),
-    do: positive({to_int(w), h}, spec)
-
-  defp width_spec([_, _w, "dp"], %__MODULE__{density: nil}, spec),
-    do: {:error, "cannot resolve #{inspect(spec)}: the display density is unknown"}
-
-  defp width_spec([_, w, "dp"], %__MODULE__{physical_size: {_, h}, density: dpi}, spec),
-    do: positive({round(to_int(w) * dpi / 160), h}, spec)
 
   defp positive({w, h} = size, _spec) when w > 0 and h > 0, do: {:ok, size}
   defp positive(_size, spec), do: {:error, "size must be positive, got #{inspect(spec)}"}
@@ -511,34 +626,30 @@ defmodule MobDev.Adaptive do
   @doc """
   Connects a virtual USB keyboard to the device through Android's `uinput`
   shell command, as plugging one in would. Returns a handle for
-  `detach_keyboard/1`; the keyboard is also disconnected when the calling
-  process exits, since the handle is a port it owns.
+  `detach_keyboard/2`; with the default `:spawn` the handle is a port owned
+  by the caller, so the keyboard is also disconnected when the caller exits.
 
   Waits until the input service lists the keyboard as an external,
-  alphabetic keyboard. On a device without a hardware keyboard, the
-  configuration changes from `nokeys` to `qwerty` and the soft keyboard stops
-  showing by default (Settings → "Show on-screen keyboard" overrides that).
+  alphabetic keyboard. On a device without a hardware keyboard the
+  configuration changes from `nokeys` to `qwerty`.
+
+  `:spawn` (for tests) is called with the adb argv and returns
+  `%{send: fun(data), close: fun()}`.
   """
   @spec attach_keyboard(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def attach_keyboard(serial, opts \\ []) do
-    with {:ok, adb} <- adb_path() do
-      port =
-        Port.open({:spawn_executable, adb}, [
-          :binary,
-          :exit_status,
-          :stderr_to_stdout,
-          args: ["-s", serial, "shell", "uinput", "-"]
-        ])
+    ctx = context(serial, opts)
+    spawn = Keyword.get(opts, :spawn, &spawn_stream/1)
 
-      Port.command(port, keyboard_register_json() <> "\n")
-      handle = %{serial: serial, port: port, name: @keyboard_name}
+    with {:ok, stream} <- spawn.(["-s", serial, "shell", "uinput", "-"]) do
+      stream.send.(keyboard_register_json() <> "\n")
 
-      case await_input(serial, opts, "keyboard attached", &keyboard_listed?/1) do
+      case await_input(ctx, "keyboard attached", &keyboard_listed?/1) do
         :ok ->
-          {:ok, handle}
+          {:ok, %{serial: serial, stream: stream, name: @keyboard_name}}
 
         error ->
-          close_port(port)
+          stream.close.()
           error
       end
     end
@@ -549,9 +660,9 @@ defmodule MobDev.Adaptive do
   service no longer lists it.
   """
   @spec detach_keyboard(map(), keyword()) :: :ok | {:error, String.t()}
-  def detach_keyboard(%{serial: serial, port: port}, opts \\ []) do
-    close_port(port)
-    await_input(serial, opts, "keyboard detached", &(not keyboard_listed?(&1)))
+  def detach_keyboard(%{serial: serial, stream: stream}, opts \\ []) do
+    stream.close.()
+    await_input(context(serial, opts), "keyboard detached", &(not keyboard_listed?(&1)))
   end
 
   @doc false
@@ -577,75 +688,71 @@ defmodule MobDev.Adaptive do
     )
   end
 
-  defp await_input(serial, opts, what, done?) do
-    deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout, 20_000)
-    poll_input(serial, deadline, what, done?)
+  defp await_input(ctx, what, done?) do
+    poll(ctx, what, fn ->
+      case call(ctx, ["shell", "dumpsys", "input"]) do
+        {:ok, output} -> if done?.(output), do: {:done, :ok}, else: {:wait, "not yet"}
+        {:error, reason} -> {:wait, reason}
+      end
+    end)
   end
 
-  defp poll_input(serial, deadline, what, done?) do
-    with {:ok, output} <- adb(serial, ["shell", "dumpsys", "input"]) do
-      cond do
-        done?.(output) ->
-          :ok
+  defp spawn_stream(argv) do
+    with {:ok, adb} <- adb_path() do
+      port =
+        Port.open({:spawn_executable, adb}, [:binary, :exit_status, :stderr_to_stdout, args: argv])
 
-        System.monotonic_time(:millisecond) >= deadline ->
-          {:error, "#{what} did not take effect on #{serial}"}
+      {:ok, %{send: &Port.command(port, &1), close: fn -> close_port(port) end}}
+    end
+  end
 
-        true ->
-          Process.sleep(300)
-          poll_input(serial, deadline, what, done?)
+  # ── Waiting ───────────────────────────────────────────────────────────────
+
+  defp await(ctx, what, done?) do
+    poll(ctx, what, fn ->
+      case snapshot(ctx) do
+        {:ok, state} ->
+          if done?.(state) and config_current?(state) and tasks_within_display?(state),
+            do: {:done, {:ok, state}},
+            else: {:wait, "device reports #{describe(state)}"}
+
+        {:error, reason} ->
+          {:wait, reason}
+      end
+    end)
+  end
+
+  # Runs `check` until it is done or the call's deadline passes. A probe
+  # that fails is retried (the device may be mid-transition) but never
+  # counts as done; the last thing seen goes in the timeout error.
+  defp poll(ctx, what, check, seen \\ "nothing read before the deadline") do
+    if ctx.now.() >= ctx.deadline do
+      {:error, "#{what} did not take effect on #{ctx.serial} within #{ctx.timeout} ms; #{seen}"}
+    else
+      case check.() do
+        {:done, result} ->
+          result
+
+        {:wait, seen} ->
+          ctx.sleep.(min(@poll_interval, max(ctx.deadline - ctx.now.(), 0)))
+          poll(ctx, what, check, seen)
       end
     end
   end
 
-  defp close_port(port) do
-    if Port.info(port), do: Port.close(port)
-    :ok
-  end
-
-  # ── Plumbing ──────────────────────────────────────────────────────────────
-
-  defp await(serial, opts, what, done?) do
-    deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout, 20_000)
-    poll(serial, deadline, what, done?)
-  end
-
-  defp poll(serial, deadline, what, done?) do
-    case state(serial) do
-      {:ok, state} ->
-        cond do
-          done?.(state) and config_current?(state) and tasks_within_display?(state) ->
-            {:ok, state}
-
-          System.monotonic_time(:millisecond) >= deadline ->
-            {:error,
-             "#{what} did not take effect on #{serial}; device reports #{describe(state)}"}
-
-          true ->
-            Process.sleep(300)
-            poll(serial, deadline, what, done?)
-        end
-
-      error ->
-        error
-    end
-  end
-
   @doc false
-  # The display's configuration (what apps receive) is updated after its
-  # size: until its dp size matches the pixel size at the current density,
-  # apps have not seen the change yet.
+  # WindowManager updates the display's configuration after its size: until
+  # its dp size matches the pixel size at the current density, the display's
+  # configuration has not caught up. (This is WindowManager's view, not
+  # proof that the app has handled the change.)
   @spec config_current?(t()) :: boolean()
   def config_current?(%__MODULE__{
         display_size: {w, h},
         density: dpi,
         screen_dp: %{w: wdp, h: hdp}
-      })
-      when is_integer(dpi) do
+      }) do
     abs(wdp - round(w * 160 / dpi)) <= 1 and abs(hdp - round(h * 160 / dpi)) <= 1
   end
-
-  def config_current?(%__MODULE__{}), do: true
 
   @doc false
   # Task bounds lag a display change too; a visible task reaching past the
@@ -661,35 +768,112 @@ defmodule MobDev.Adaptive do
     end)
   end
 
-  def tasks_within_display?(%__MODULE__{}), do: true
-
   @doc """
   One line describing a state, for logs and errors.
   """
   @spec describe(t()) :: String.t()
   def describe(%__MODULE__{} = s) do
-    dp =
-      case s.screen_dp do
-        %{sw: sw, w: w, h: h} -> "sw#{sw}dp #{w}x#{h}dp"
-        nil -> "?dp"
-      end
-
+    %{sw: sw, w: w, h: h} = s.screen_dp
     override = if s.override_size, do: " (override #{size_str(s.override_size)})", else: ""
+    lock = if s.user_rotation == :free, do: "", else: " (locked)"
 
-    "posture #{s.posture || "?"}, rotation #{s.rotation || "?"}, " <>
-      "display #{size_str(s.display_size)}#{override}, #{dp}, #{s.orientation || "?"}"
+    "posture #{s.posture}, rotation #{s.rotation}#{lock}, " <>
+      "display #{size_str(s.display_size)}#{override}, sw#{sw}dp #{w}x#{h}dp, #{s.orientation || "?"}"
   end
 
   defp size_str({w, h}), do: "#{w}x#{h}"
-  defp size_str(nil), do: "?"
 
-  defp adb(serial, args) do
+  # ── adb ───────────────────────────────────────────────────────────────────
+
+  defp context(serial, opts) do
+    now = Keyword.get(opts, :clock, fn -> System.monotonic_time(:millisecond) end)
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+
+    %{
+      serial: serial,
+      run: Keyword.get(opts, :runner, &run_adb/2),
+      now: now,
+      sleep: Keyword.get(opts, :sleep, &Process.sleep/1),
+      timeout: timeout,
+      deadline: now.() + timeout
+    }
+  end
+
+  defp snapshot(ctx) do
+    with {:ok, output} <- call(ctx, ["shell", @state_script]), do: parse_state(output)
+  end
+
+  # Every adb call gets what is left of the control's deadline.
+  defp call(ctx, args) do
+    remaining = ctx.deadline - ctx.now.()
+
+    if remaining <= 0,
+      do: {:error, "timed out after #{ctx.timeout} ms talking to #{ctx.serial}"},
+      else: ctx.run.(["-s", ctx.serial | args], remaining)
+  end
+
+  defp run_adb(argv, timeout_ms) do
     with {:ok, adb} <- adb_path() do
-      case System.cmd(adb, ["-s", serial | args], stderr_to_stdout: true) do
-        {output, 0} -> {:ok, output}
-        {output, _} -> {:error, "adb #{Enum.join(args, " ")} failed: #{String.trim(output)}"}
+      case run_with_timeout(adb, argv, timeout_ms) do
+        {output, 0} ->
+          {:ok, output}
+
+        {output, status} ->
+          {:error, "adb #{Enum.join(argv, " ")} exited #{status}: #{String.trim(output)}"}
+
+        :timeout ->
+          {:error, "adb #{Enum.join(argv, " ")} did not answer within #{timeout_ms} ms"}
       end
     end
+  end
+
+  @doc false
+  # Runs `exe` with `args` and returns `{output, exit_status}`, or `:timeout`
+  # after killing it when it has not exited within `timeout_ms`.
+  @spec run_with_timeout(String.t(), [String.t()], non_neg_integer()) ::
+          {String.t(), integer()} | :timeout
+  def run_with_timeout(exe, args, timeout_ms) do
+    port =
+      Port.open({:spawn_executable, exe}, [:binary, :exit_status, :stderr_to_stdout, args: args])
+
+    collect(port, [], System.monotonic_time(:millisecond) + timeout_ms)
+  end
+
+  defp collect(port, acc, deadline) do
+    receive do
+      {^port, {:data, data}} -> collect(port, [acc | data], deadline)
+      {^port, {:exit_status, status}} -> {IO.iodata_to_binary(acc), status}
+    after
+      max(deadline - System.monotonic_time(:millisecond), 0) ->
+        kill_port(port)
+        :timeout
+    end
+  end
+
+  defp kill_port(port) do
+    case Port.info(port, :os_pid) do
+      {:os_pid, pid} -> System.cmd("kill", ["-9", Integer.to_string(pid)], stderr_to_stdout: true)
+      nil -> :ok
+    end
+
+    close_port(port)
+    flush_port(port)
+  end
+
+  defp flush_port(port) do
+    receive do
+      {^port, _} -> flush_port(port)
+    after
+      0 -> :ok
+    end
+  end
+
+  # The port can exit between the check and the close.
+  defp close_port(port) do
+    if Port.info(port), do: :erlang.port_close(port)
+    :ok
+  catch
+    :error, :badarg -> :ok
   end
 
   defp adb_path do

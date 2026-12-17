@@ -7,7 +7,10 @@ defmodule MobDev.AdaptiveTest do
   # on an emulator 36.5.10 AVD (API 35 / API 36 google_apis arm64 images).
   @fixtures Path.expand("../fixtures/adaptive", __DIR__)
 
-  defp fixture(name), do: Adaptive.parse_state(File.read!(Path.join(@fixtures, name)))
+  defp fixture(name) do
+    {:ok, state} = Adaptive.parse_state(File.read!(Path.join(@fixtures, name)))
+    state
+  end
 
   @clock "com.google.android.deskclock"
 
@@ -65,11 +68,24 @@ defmodule MobDev.AdaptiveTest do
                Adaptive.app_task(state, "com.android.settings")
     end
 
-    test "tolerates missing sections" do
-      state = Adaptive.parse_state("\n@@MOB@@\nPhysical size: 1080x2400\n")
-      assert state.physical_size == {1080, 2400}
-      assert state.posture == nil
-      assert state.tasks == []
+    test "API 37 (emulator 37.3.10) reads the same, split screen included" do
+      state = fixture("api37_pixel_fold_opened.txt")
+
+      assert %{posture: :opened, display_size: {2208, 1840}, density: 420, user_rotation: :free} =
+               state
+
+      assert state.screen_dp == %{sw: 701, w: 841, h: 701}
+      refute Adaptive.split?(state, "com.google.android.deskclock")
+
+      assert Adaptive.split?(
+               fixture("api37_pixel_fold_split.txt"),
+               "com.google.android.deskclock"
+             )
+    end
+
+    test "reads whether the rotation is locked" do
+      assert fixture("api36_pixel_fold_opened.txt").user_rotation == :free
+      assert fixture("api36_pixel_fold_rotated_locked.txt").user_rotation == {:lock, 90}
     end
   end
 
@@ -221,7 +237,6 @@ defmodule MobDev.AdaptiveTest do
     test "rejects junk and zero", %{state: state} do
       assert {:error, _} = Adaptive.parse_size_spec("wide", state)
       assert {:error, _} = Adaptive.parse_size_spec("0x1800", state)
-      assert {:error, _} = Adaptive.parse_size_spec("600dp", %{state | density: nil})
     end
   end
 
