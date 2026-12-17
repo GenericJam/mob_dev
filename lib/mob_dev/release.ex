@@ -56,6 +56,8 @@ defmodule MobDev.Release do
 
     with :ok <- check_macos(),
          :ok <- check_xcrun(),
+         # The SDK the script's `xcrun -sdk iphoneos` compiles against.
+         {:ok, sdk_version} <- MobDev.Toolchain.ios_sdk_version("iphoneos"),
          # The plugin-derived files a dev build regenerates (driver_tab_ios.c,
          # the runtime manifest, ...), so the release never links or bundles
          # the plugin set of the last dev build (MOB-404).
@@ -96,6 +98,7 @@ defmodule MobDev.Release do
       end
 
       env = [
+        ios_sdk_release_env(MobDev.Toolchain.ios_sdk_defines(sdk_version)),
         {"MOB_RELEASE_OUTPUT_DIR", output_dir},
         {"MOB_SLIM", if(slim, do: "1", else: "0")},
         {"MOB_SLIM_STRIP_LIBS", Enum.join(strip_libs, " ")}
@@ -473,6 +476,15 @@ defmodule MobDev.Release do
       ios_fonts_release_env(info_plist, MobDev.NativeBuild.collect_all_fonts()) ++
       plugin_env ++ project_env
   end
+
+  @doc false
+  # MOB_IOS_SDK_DEFINES: `-D<name>` for each iOS SDK gate the release's SDK
+  # meets (MobDev.Toolchain.ios_sdk_defines/1), which release_device.sh passes
+  # to swiftc and every ObjC compile, as the dev builds' -Dios_sdk_defines
+  # does (MOB-201). Pure; public for tests.
+  @spec ios_sdk_release_env([String.t()]) :: {String.t(), String.t()}
+  def ios_sdk_release_env(defines),
+    do: {"MOB_IOS_SDK_DEFINES", Enum.map_join(defines, " ", &"-D#{&1}")}
 
   @doc false
   # Every activated-plugin env var `release_device.sh` reads: the NIF sources and
@@ -924,7 +936,11 @@ defmodule MobDev.Release do
       echo "=== Compiling native sources (release: -DMOB_RELEASE, no EPMD) ==="
       SWIFT_BRIDGING="$MOB_DIR/ios/MobDemo-Bridging-Header.h"
 
-      $CC -fobjc-arc -fmodules $IFLAGS \
+      # MOB_IOS_SDK_DEFINES: -DMOB_IOS_SDK_<MAJOR>_<MINOR> for each iOS SDK gate
+      # this SDK meets (MobDev.Toolchain), on swiftc and every ObjC compile as
+      # the dev builds pass them (MOB-201). mob's code for a newer SDK's API is
+      # compiled only when its define is set.
+      $CC -fobjc-arc -fmodules $IFLAGS $MOB_IOS_SDK_DEFINES \
           -c "$MOB_DIR/ios/MobNode.m" -o "$BUILD_DIR/MobNode.o"
 
       xcrun -sdk iphoneos swiftc \
@@ -935,6 +951,7 @@ defmodule MobDev.Release do
           -I "$MOB_DIR/ios" \
           -parse-as-library -wmo \
           -O \
+          $MOB_IOS_SDK_DEFINES \
           "$MOB_DIR"/ios/*.swift \
           $MOB_PLUGIN_IOS_SWIFT_SOURCES \
           $MOB_PROJECT_SWIFT_SOURCES \
@@ -945,14 +962,14 @@ defmodule MobDev.Release do
       # MOB_ENABLE_SCREENSHOT (set when `ios_release_screenshot: true`) opts the
       # public-API screenshot NIF back in — it stays stripped otherwise. `${VAR:+flag}`
       # expands to the flag only when VAR is non-empty, so the default build is byte-identical.
-      $CC -fobjc-arc -fmodules $IFLAGS \
+      $CC -fobjc-arc -fmodules $IFLAGS $MOB_IOS_SDK_DEFINES \
           -I "$BUILD_DIR" -DSTATIC_ERLANG_NIF -DMOB_RELEASE \
           ${MOB_ENABLE_SCREENSHOT:+-DMOB_ENABLE_SCREENSHOT} \
           -c "$MOB_DIR/ios/mob_nif.m" -o "$BUILD_DIR/mob_nif.o"
 
       # MOB_RELEASE on mob_beam.m drops -name/-setcookie/-kernel-dist BEAM
       # args + EPMD thread (no Erlang distribution surface in shipped apps).
-      $CC -fobjc-arc -fmodules $IFLAGS \
+      $CC -fobjc-arc -fmodules $IFLAGS $MOB_IOS_SDK_DEFINES \
           -DMOB_BUNDLE_OTP \
           -DMOB_RELEASE \
           -DERTS_VSN=\"$ERTS_VSN\" \
@@ -968,11 +985,11 @@ defmodule MobDev.Release do
       $CC $IFLAGS $SQLITE_FLAG $MOB_DRIVER_TAB_DEFINES \
           -c "priv/generated/driver_tab_ios.c" -o "$BUILD_DIR/driver_tab_ios.o"
 
-      $CC -fobjc-arc -fmodules $IFLAGS \
+      $CC -fobjc-arc -fmodules $IFLAGS $MOB_IOS_SDK_DEFINES \
           -I "$BUILD_DIR" \
           -c ios/AppDelegate.m -o "$BUILD_DIR/AppDelegate.o"
 
-      $CC -fobjc-arc -fmodules $IFLAGS \
+      $CC -fobjc-arc -fmodules $IFLAGS $MOB_IOS_SDK_DEFINES \
           -c ios/beam_main.m -o "$BUILD_DIR/beam_main.o"
 
       # erl_errno_id stub: BEAM's erl_posix_str.o references
@@ -998,15 +1015,17 @@ defmodule MobDev.Release do
       # redefines it). -fmodules lets Clang autolink every framework the source
       # @imports (a plugin may import frameworks beyond its manifest's declared set,
       # e.g. Accelerate). -Os as the device build compiles NIF sources.
+      # An ObjC NIF (.m) gets MOB_IOS_SDK_DEFINES, as build_device.zig compiles
+      # it through addObjcObject; a C NIF doesn't, as zig cc compiles it there.
       PLUGIN_OBJS=""
       for SRC in $MOB_PLUGIN_IOS_NIF_SOURCES $MOB_PROJECT_NIF_SOURCES; do
           NAME=$(basename "$SRC"); NAME="${NAME%.*}"
           case "$SRC" in
-              *.m) ARC="-fobjc-arc" ;;
-              *)   ARC="" ;;
+              *.m) ARC="-fobjc-arc"; SDK_DEFINES="$MOB_IOS_SDK_DEFINES" ;;
+              *)   ARC=""; SDK_DEFINES="" ;;
           esac
           echo "  NIF: $NAME  ($SRC)"
-          $CC $ARC -Os -fmodules $IFLAGS \
+          $CC $ARC $SDK_DEFINES -Os -fmodules $IFLAGS \
               -DSTATIC_ERLANG_NIF_LIBNAME="$NAME" \
               -c "$SRC" -o "$BUILD_DIR/$NAME.o"
           PLUGIN_OBJS="$PLUGIN_OBJS $BUILD_DIR/$NAME.o"

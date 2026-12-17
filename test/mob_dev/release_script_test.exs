@@ -447,8 +447,8 @@ defmodule MobDev.ReleaseScriptTest do
     test "compiles ObjC (.m) sources with -fobjc-arc and always -fmodules", %{sh: sh} do
       # -fmodules autolinks every framework the source @imports (a plugin may
       # import frameworks beyond its manifest set, e.g. Accelerate).
-      assert sh =~ ~s|*.m) ARC="-fobjc-arc" ;;|
-      assert sh =~ ~s|$CC $ARC -Os -fmodules $IFLAGS|
+      assert sh =~ ~s|*.m) ARC="-fobjc-arc"; SDK_DEFINES="$MOB_IOS_SDK_DEFINES" ;;|
+      assert sh =~ ~s|$CC $ARC $SDK_DEFINES -Os -fmodules $IFLAGS|
     end
 
     test "adds the compiled plugin objects to the final link line", %{sh: sh} do
@@ -461,6 +461,71 @@ defmodule MobDev.ReleaseScriptTest do
       assert sh =~ ~s|for FW in $MOB_PLUGIN_IOS_FRAMEWORKS|
       assert sh =~ ~s|-Xlinker -framework -Xlinker $FW|
       assert sh =~ ~s|$PLUGIN_FRAMEWORK_FLAGS \\|
+    end
+  end
+
+  describe "iOS SDK defines (MOB-201)" do
+    # The dev builds pass -D<name> for each iOS SDK gate (MOB_IOS_SDK_27_1, ...)
+    # to swiftc and every ObjC compile; the release must compile the same code.
+    # Runs the script's compile block with logging stand-ins for $CC and xcrun.
+    @tag :tmp_dir
+    test "swiftc and every ObjC compile get MOB_IOS_SDK_DEFINES, the C compiles don't",
+         %{sh: sh, tmp_dir: tmp} do
+      [_, block] = String.split(sh, ~s|echo "=== Compiling native sources|, parts: 2)
+      [block | _] = String.split(block, ~s|echo "=== Linking $APP_NAME|, parts: 2)
+
+      bin = Path.join(tmp, "bin")
+      log = Path.join(tmp, "log")
+      build = Path.join(tmp, "build")
+      Enum.each([bin, log, build], &File.mkdir_p!/1)
+
+      for name <- ["cc", "xcrun"] do
+        File.write!(Path.join(bin, name), """
+        #!/bin/sh
+        printf '%s\\n' "$@" > "$(mktemp "#{log}/call.XXXXXX")"
+        """)
+
+        File.chmod!(Path.join(bin, name), 0o755)
+      end
+
+      {out, 0} =
+        System.cmd("bash", ["-e", "-c", "echo \"" <> block],
+          env: [
+            {"PATH", "#{bin}:#{System.get_env("PATH")}"},
+            {"CC", Path.join(bin, "cc")},
+            {"MOB_DIR", Path.join(tmp, "mob")},
+            {"BUILD_DIR", build},
+            {"MOB_IOS_SDK_DEFINES", "-DMOB_IOS_SDK_27_1 -DMOB_IOS_SDK_99_0"},
+            {"MOB_PLUGIN_IOS_NIF_SOURCES", "/plugins/cam/priv/native/ios/mob_camera.m"},
+            {"MOB_PROJECT_NIF_SOURCES", "/app/c_src/fastmath.c"}
+          ],
+          stderr_to_stdout: true
+        )
+
+      calls =
+        log
+        |> Path.join("call.*")
+        |> Path.wildcard()
+        |> Enum.map(&(&1 |> File.read!() |> String.split("\n", trim: true)))
+
+      source = fn call -> call |> Enum.drop_while(&(&1 != "-c")) |> Enum.at(1) end
+      {swift, compiles} = Enum.split_with(calls, &("swiftc" in &1))
+      {objc, c} = Enum.split_with(compiles, &String.ends_with?(source.(&1), ".m"))
+
+      assert match?([_], swift), out
+
+      assert objc |> Enum.map(&Path.basename(source.(&1))) |> Enum.sort() ==
+               ~w(AppDelegate.m MobNode.m beam_main.m mob_beam.m mob_camera.m mob_nif.m)
+
+      assert c |> Enum.map(&Path.basename(source.(&1))) |> Enum.sort() ==
+               ~w(driver_tab_ios.c erl_errno_id_compat.c fastmath.c)
+
+      for call <- swift ++ objc do
+        assert "-DMOB_IOS_SDK_27_1" in call and "-DMOB_IOS_SDK_99_0" in call,
+               Enum.join(call, " ")
+      end
+
+      for call <- c, do: refute(Enum.any?(call, &String.starts_with?(&1, "-DMOB_IOS_SDK_")))
     end
   end
 

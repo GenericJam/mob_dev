@@ -78,3 +78,10 @@ line counted as Xcode 99.
   build would pass one (for example `-D MOB_IOS_SDK_27_1` from the SDK version
   doctor now reads). That needs an `ios/build.zig` option, which existing
   apps' build files don't declare.
+  *(2026-12-17, MOB-201: done. mob_dev passes `-Dios_sdk_defines` from the
+  version of the SDK each build compiles against, and the Duo row is now OK
+  only when that SDK's defines include `MOB_IOS_SDK_27_1`; see
+  `decisions/2026-12-17-ios-sdk-defines-from-mob-dev.md`. The "SDK detection
+  in `MobDev.NativeBuild` needs no change" bullet above is no longer the whole
+  story: the build still never names an SDK path, but it now also reads the
+  SDK's version.)*

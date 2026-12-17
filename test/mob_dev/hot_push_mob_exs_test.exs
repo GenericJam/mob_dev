@@ -216,7 +216,11 @@ defmodule MobDev.HotPushMobExsTest do
       previous_capture = System.get_env("MOB_TEST_CAPTURE")
 
       File.mkdir_p!(tools)
-      write_executable(Path.join(tools, "xcrun"), "#!/bin/sh\nexit 0\n")
+      # build_ipa reads the SDK version for the iOS SDK defines (MOB-201).
+      write_executable(
+        Path.join(tools, "xcrun"),
+        "#!/bin/sh\ncase \"$*\" in *--show-sdk-version*) echo 27.3 ;; esac\nexit 0\n"
+      )
 
       write_executable(
         Path.join(tools, "bash"),

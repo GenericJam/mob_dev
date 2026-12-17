@@ -8,6 +8,13 @@ defmodule MobDev.Toolchain do
   # iPhone Duo needs the iOS 27.1 SDK, which ships with Xcode 27.1 (MOB-201).
   @duo_min_version {27, 1, 0}
 
+  # The iOS SDK versions mob's native code is gated on at compile time
+  # (MOB-201). Each one the build's SDK meets is a define,
+  # MOB_IOS_SDK_<MAJOR>_<MINOR>, on every Swift and ObjC compile of the app.
+  # A new gate is one more entry here; nothing in the apps' build files
+  # changes. See decisions/2026-12-17-ios-sdk-defines-from-mob-dev.md.
+  @ios_sdk_gates [@duo_min_version]
+
   @type zig_status ::
           :missing
           | {:ok, String.t()}
@@ -154,14 +161,62 @@ defmodule MobDev.Toolchain do
   def duo_min_version, do: @duo_min_version
 
   @doc """
-  Whether this Xcode and iOS SDK can build for iPhone Duo: both known and at
-  least #{inspect(@duo_min_version)}. An unreadable version (`nil`) is not
-  support.
+  Whether this Xcode and iOS SDK can build for iPhone Duo: both known, the
+  Xcode at least #{inspect(@duo_min_version)}, and the SDK one a build
+  compiles mob's Duo code against (`duo_sdk_define/0` is among its
+  `ios_sdk_defines/1`). An unreadable version (`nil`) is not support.
   """
   @spec duo_supported?(version() | nil, version() | nil) :: boolean()
   def duo_supported?(xcode, ios_sdk) do
-    Enum.all?([xcode, ios_sdk], &(&1 != nil and &1 >= @duo_min_version))
+    xcode != nil and xcode >= @duo_min_version and duo_sdk_define() in ios_sdk_defines(ios_sdk)
   end
+
+  @doc "The define that compiles mob's iPhone Duo code in: the gate for `duo_min_version/0`."
+  @spec duo_sdk_define() :: String.t()
+  def duo_sdk_define, do: ios_sdk_define(@duo_min_version)
+
+  @doc """
+  The compile-time define for an iOS SDK gate: `MOB_IOS_SDK_27_1` for 27.1,
+  `MOB_IOS_SDK_27_1_2` for a gate at 27.1.2.
+  """
+  @spec ios_sdk_define(version()) :: String.t()
+  def ios_sdk_define(gate), do: "MOB_IOS_SDK_" <> String.replace(format_version(gate), ".", "_")
+
+  @doc """
+  The defines for every gate an iOS SDK version meets, oldest first: one
+  boolean per gate, because Swift's `#if` can't compare numbers. An unknown
+  version (`nil`) meets none.
+  """
+  @spec ios_sdk_defines(version() | nil) :: [String.t()]
+  def ios_sdk_defines(nil), do: []
+
+  def ios_sdk_defines(sdk_version),
+    do: for(gate <- @ios_sdk_gates, sdk_version >= gate, do: ios_sdk_define(gate))
+
+  @doc """
+  The version of an iOS SDK, read with `xcrun --sdk <sdk> --show-sdk-version`.
+  `sdk` is the SDK's path (the `sdkroot` the native build compiles against
+  and hands its build files as `-Dsdkroot`) or a name xcrun resolves
+  (`iphoneos`, as the release script's `xcrun -sdk iphoneos` does).
+  """
+  @spec ios_sdk_version(String.t()) :: {:ok, version()} | {:error, String.t()}
+  def ios_sdk_version(sdk) do
+    ios_sdk_version_from_result(sdk, safe_cmd("xcrun", ["--sdk", sdk, "--show-sdk-version"]))
+  end
+
+  @doc false
+  # Pure half of ios_sdk_version/1. Public for tests.
+  @spec ios_sdk_version_from_result(String.t(), cmd_result()) ::
+          {:ok, version()} | {:error, String.t()}
+  def ios_sdk_version_from_result(sdk, {out, 0}) do
+    case parse_sdk_version(out) do
+      {:ok, _} = ok -> ok
+      :error -> {:error, "could not parse the version of iOS SDK #{sdk}: #{String.trim(out)}"}
+    end
+  end
+
+  def ios_sdk_version_from_result(sdk, {out, _}),
+    do: {:error, "xcrun --sdk #{sdk} --show-sdk-version failed: #{String.trim(out)}"}
 
   defp trimmed_lines(output), do: output |> String.split("\n") |> Enum.map(&String.trim/1)
 

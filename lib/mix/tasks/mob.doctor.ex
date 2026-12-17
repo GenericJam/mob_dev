@@ -268,7 +268,7 @@ defmodule Mix.Tasks.Mob.Doctor do
            "Install Xcode command-line tools:\n      xcode-select --install"}
 
         _ ->
-          __xcode_checks__(Toolchain.xcode_probe())
+          __xcode_checks__(Toolchain.xcode_probe(), ios_build_files_without_sdk_defines())
       end
     else
       {:ok, "xcrun", "skipped (not macOS)", nil}
@@ -280,15 +280,20 @@ defmodule Mix.Tasks.Mob.Doctor do
   # Rows for the selected Xcode (DEVELOPER_DIR, else `xcode-select -s`), its
   # iOS SDK and iPhone Duo readiness (MOB-201). Only an Xcode older than 15
   # fails; anything that just limits Duo support is a warning.
+  # `stale_build_files`: the project's iOS build files that don't take the SDK
+  # defines, so its build compiles mob's Duo code out whatever the SDK.
   @doc false
-  @spec __xcode_checks__(Toolchain.xcode_probe()) :: [
+  @spec __xcode_checks__(Toolchain.xcode_probe(), [String.t()]) :: [
           {:ok | :warn | :fail, String.t(), String.t(), String.t() | nil}
         ]
-  def __xcode_checks__(%{xcodebuild: xcodebuild, ios_sdk: ios_sdk, developer_dir: developer_dir}) do
+  def __xcode_checks__(
+        %{xcodebuild: xcodebuild, ios_sdk: ios_sdk, developer_dir: developer_dir},
+        stale_build_files \\ []
+      ) do
     {xcode_row, xcode_version} = xcode_row(xcodebuild, developer_dir)
     {sdk_row, sdk_version} = ios_sdk_row(ios_sdk, elem(xcodebuild, 1) == 0)
 
-    [xcode_row, sdk_row | duo_row(xcode_version, sdk_version)]
+    [xcode_row, sdk_row | duo_row(xcode_version, sdk_version, stale_build_files)]
   end
 
   defp xcode_row({out, 0}, developer_dir) do
@@ -344,9 +349,9 @@ defmodule Mix.Tasks.Mob.Doctor do
     {{:warn, "iOS SDK", "not found (#{first_line(out)})", fix}, nil}
   end
 
-  defp duo_row(nil, nil), do: []
+  defp duo_row(nil, nil, _stale_build_files), do: []
 
-  defp duo_row(xcode_version, sdk_version) do
+  defp duo_row(xcode_version, sdk_version, stale_build_files) do
     min = Toolchain.format_version(Toolchain.duo_min_version())
 
     versions = [{"Xcode", xcode_version}, {"iOS SDK", sdk_version}]
@@ -356,8 +361,20 @@ defmodule Mix.Tasks.Mob.Doctor do
       Enum.map_join(known, ", ", fn {name, v} -> "#{name} #{Toolchain.format_version(v)}" end)
 
     cond do
+      Toolchain.duo_supported?(xcode_version, sdk_version) and stale_build_files != [] ->
+        [
+          {:warn, "iPhone Duo",
+           "compiled out (#{found}) — #{Enum.join(stale_build_files, " and ")} " <>
+             "#{if match?([_], stale_build_files), do: "doesn't", else: "don't"} take the " <>
+             "ios_sdk_defines option, so builds don't define #{Toolchain.duo_sdk_define()}",
+           "Port the ios_sdk_defines option (see the iOS SDK defines rows under Build)."}
+        ]
+
       Toolchain.duo_supported?(xcode_version, sdk_version) ->
-        [{:ok, "iPhone Duo", "supported (#{found})", nil}]
+        [
+          {:ok, "iPhone Duo",
+           "supported (#{found}) — builds define #{Toolchain.duo_sdk_define()}", nil}
+        ]
 
       Enum.all?(known, fn {_, v} -> v >= Toolchain.duo_min_version() end) ->
         unread = Enum.map_join(unknown, " and ", &elem(&1, 0))
@@ -370,7 +387,8 @@ defmodule Mix.Tasks.Mob.Doctor do
       true ->
         [
           {:warn, "iPhone Duo", "unsupported (needs Xcode #{min}+) — selected: #{found}",
-           "Builds still work; only iPhone Duo support needs Xcode #{min}. Install it and select it\n" <>
+           "Builds still work, with mob's iPhone Duo code (#{Toolchain.duo_sdk_define()}) compiled\n" <>
+             "out; it needs Xcode #{min}. Install it and select it\n" <>
              "(use the path you installed it at):\n" <>
              "  sudo xcode-select -s /Applications/Xcode-#{min}.app\n" <>
              "or for one shell:\n" <>
@@ -741,6 +759,7 @@ defmodule Mix.Tasks.Mob.Doctor do
         check_plugin_build_options(),
         check_exqlite_build_option(),
         check_ios_zig_build_root(),
+        check_ios_sdk_defines_option(),
         check_inactive_nif_plugins(),
         check_component_event_jni(),
         check_sheet_dismiss_wire_shape(),
@@ -1157,6 +1176,40 @@ defmodule Mix.Tasks.Mob.Doctor do
            "the mob/ios Swift glob isn't a configure dependency, so a Swift file " <>
              "mob adds is missed until the zig cache is cleared", @swift_glob_fix}
       end
+    end
+  end
+
+  # MOB-201. The native build passes -Dios_sdk_defines (MOB_IOS_SDK_27_1, ...)
+  # only to a build file that declares the option; an older one builds with
+  # mob's code for newer iOS SDKs, iPhone Duo's included, compiled out.
+  defp check_ios_sdk_defines_option do
+    for path <- ["ios/build.zig", "ios/build_device.zig"],
+        {:ok, content} <- [File.read(path)],
+        row <- __ios_sdk_defines_check__(path, content),
+        do: row
+  end
+
+  defp ios_build_files_without_sdk_defines do
+    for path <- ["ios/build.zig", "ios/build_device.zig"],
+        {:ok, content} <- [File.read(path)],
+        not MobDev.NativeBuild.ios_build_file_takes_sdk_defines?(content),
+        do: path
+  end
+
+  @doc false
+  # Pure kernel of check_ios_sdk_defines_option/0. Public for tests.
+  @spec __ios_sdk_defines_check__(String.t(), String.t()) :: [tuple()]
+  def __ios_sdk_defines_check__(path, content) do
+    if MobDev.NativeBuild.ios_build_file_takes_sdk_defines?(content) do
+      []
+    else
+      [
+        {:warn, "iOS SDK defines (#{path})",
+         "doesn't declare the ios_sdk_defines option, so mob's code for newer iOS " <>
+           "SDKs (#{Toolchain.duo_sdk_define()}: iPhone Duo) is compiled out of the app",
+         "Port the ios_sdk_defines option from mob_new's ios/build.zig.eex and " <>
+           "ios/build_device.zig.eex; mob_new's CHANGELOG (MOB-201) lists the edits."}
+      ]
     end
   end
 

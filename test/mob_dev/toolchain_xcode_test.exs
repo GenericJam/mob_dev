@@ -123,6 +123,7 @@ defmodule MobDev.ToolchainXcodeTest do
       assert duo =~ "unsupported (needs Xcode 27.1+)"
       assert duo =~ "Xcode 27.0, iOS SDK 27.0"
       assert fix =~ "DEVELOPER_DIR"
+      assert fix =~ "(MOB_IOS_SDK_27_1) compiled\nout"
     end
 
     test "Xcode 26.6 selected through DEVELOPER_DIR" do
@@ -160,7 +161,33 @@ defmodule MobDev.ToolchainXcodeTest do
                {:ok, "iPhone Duo", duo, nil}
              ] = rows
 
-      assert duo =~ "supported"
+      assert duo == "supported (Xcode 27.1, iOS SDK 27.1) — builds define MOB_IOS_SDK_27_1"
+    end
+
+    test "a supporting Xcode with build files that don't take the defines warns: Duo is compiled out" do
+      probe = probe({"Xcode 27.3\nBuild version 27C47\n", 0}, {"27.3\n", 0})
+
+      assert {:warn, "iPhone Duo", duo, fix} =
+               List.last(Doctor.__xcode_checks__(probe, ["ios/build.zig"]))
+
+      assert duo ==
+               "compiled out (Xcode 27.3, iOS SDK 27.3) — ios/build.zig doesn't take the " <>
+                 "ios_sdk_defines option, so builds don't define MOB_IOS_SDK_27_1"
+
+      assert fix =~ "ios_sdk_defines"
+
+      assert {:warn, "iPhone Duo", duo, _} =
+               List.last(
+                 Doctor.__xcode_checks__(probe, ["ios/build.zig", "ios/build_device.zig"])
+               )
+
+      assert duo =~ "ios/build.zig and ios/build_device.zig don't take"
+
+      # An Xcode that can't build Duo still says so, whatever the build files.
+      older = probe({"Xcode 27.0\nBuild version 27A266a\n", 0}, {"27.0\n", 0})
+
+      assert {:warn, "iPhone Duo", "unsupported" <> _, _} =
+               List.last(Doctor.__xcode_checks__(older, ["ios/build.zig"]))
     end
 
     test "a selected Xcode-beta.app is labelled beta" do

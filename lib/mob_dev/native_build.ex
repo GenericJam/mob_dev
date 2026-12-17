@@ -2263,6 +2263,7 @@ defmodule MobDev.NativeBuild do
       project_swift_sources = project_swift_sources_arg(cfg)
 
       with {:ok, sdkroot} <- xcrun_sdk_path("iphonesimulator"),
+           {:ok, sdk_defines} <- ios_sdk_defines(sdkroot),
            :ok <- compile_elixir_for_ios(),
            :ok <- copy_app_beams(otp_root, app_module),
            :ok <- install_exqlite_otp_lib(otp_root),
@@ -2285,6 +2286,7 @@ defmodule MobDev.NativeBuild do
                otp_root,
                erts_vsn,
                sdkroot,
+               sdk_defines,
                inputs_dir,
                display_name,
                project_swift_sources,
@@ -3102,6 +3104,7 @@ defmodule MobDev.NativeBuild do
          otp_root,
          erts_vsn,
          sdkroot,
+         sdk_defines,
          inputs_dir,
          display_name,
          project_swift_sources,
@@ -3175,11 +3178,14 @@ defmodule MobDev.NativeBuild do
           val != "",
           do: "-D#{name}=#{val}"
 
+    sdk_args = ios_sdk_zig_args(sdk_defines, "ios/build.zig")
+
     with {:ok, nif_args} <- project_nif_zig_args(:ios_sim),
          {:ok, plugin_archives} <-
            build_plugin_static_archives(:ios_sim, :ios, otp_root, mob_dir: mob_dir) do
       args =
         base_args ++
+          sdk_args ++
           plugin_args ++
           nif_args ++
           mlx_zig_args(mlx_dir) ++
@@ -3193,6 +3199,63 @@ defmodule MobDev.NativeBuild do
         MobDev.ZigBuild.plugin_nif_sources(activated_plugins, :ios)
       )
     end
+  end
+
+  # ── iOS SDK gates (MOB-201) ────────────────────────────────────────────────
+  #
+  # mob's Swift and ObjC test `#if MOB_IOS_SDK_27_1` (one define per gate in
+  # MobDev.Toolchain) around API the older SDKs don't declare. The defines come
+  # from the version of the SDK this build compiles against, the `sdkroot` it
+  # passes as -Dsdkroot; the build files add `-D<name>` to every swiftc and
+  # `xcrun cc` compile. decisions/2026-12-17-ios-sdk-defines-from-mob-dev.md.
+
+  # Read next to the sdkroot, so a broken SDK stops the build before the BEAM
+  # and OTP copies.
+  defp ios_sdk_defines(sdkroot) do
+    with {:ok, version} <- MobDev.Toolchain.ios_sdk_version(sdkroot),
+         do: {:ok, MobDev.Toolchain.ios_sdk_defines(version)}
+  end
+
+  defp ios_sdk_zig_args(sdk_defines, build_file) do
+    case ios_sdk_define_args(sdk_defines, File.read!(build_file)) do
+      {:ok, args} ->
+        args
+
+      :stale ->
+        IO.puts("  #{IO.ANSI.yellow()}#{ios_sdk_defines_warning(build_file)}#{IO.ANSI.reset()}")
+        []
+    end
+  end
+
+  @doc false
+  # The -Dios_sdk_defines arg for an iOS build file, given the SDK's defines
+  # (MobDev.Toolchain.ios_sdk_defines/1) and the build file's source. Nothing
+  # when no gate is met. `:stale` when gates are met but the build file
+  # predates the option: Zig rejects an undeclared -D option, so that build
+  # goes ahead without the defines, the gated code compiled out. Pure.
+  @spec ios_sdk_define_args([String.t()], String.t()) :: {:ok, [String.t()]} | :stale
+  def ios_sdk_define_args([], _build_src), do: {:ok, []}
+
+  def ios_sdk_define_args(defines, build_src) do
+    if ios_build_file_takes_sdk_defines?(build_src),
+      do: {:ok, ["-Dios_sdk_defines=#{Enum.join(defines, ",")}"]},
+      else: :stale
+  end
+
+  @doc false
+  # Whether an iOS build file declares the ios_sdk_defines option (mob_new's
+  # templates since MOB-201), by its quoted name as every template's b.option
+  # spells it. Shared with `mix mob.doctor`.
+  @spec ios_build_file_takes_sdk_defines?(String.t()) :: boolean()
+  def ios_build_file_takes_sdk_defines?(build_src),
+    do: String.contains?(build_src, ~s("ios_sdk_defines"))
+
+  # `mix mob.doctor` warns about the same build file before a build does.
+  defp ios_sdk_defines_warning(build_file) do
+    "#{build_file} doesn't declare the ios_sdk_defines option (mob_new before MOB-201), " <>
+      "so mob's code for newer iOS SDKs (#{MobDev.Toolchain.duo_sdk_define()}: iPhone " <>
+      "Duo) is compiled out of the app. Port the option from mob_new's ios templates; " <>
+      "mob_new's CHANGELOG lists the edits."
   end
 
   # Returns the zig -D options that enable static linking of MLX + EMLX into
@@ -4663,6 +4726,7 @@ defmodule MobDev.NativeBuild do
          erts_vsn,
          otp_release,
          sdkroot,
+         sdk_defines,
          epmd_build_src,
          inputs_dir,
          display_name,
@@ -4724,6 +4788,8 @@ defmodule MobDev.NativeBuild do
           val != "",
           do: "-D#{name}=#{val}"
 
+    sdk_args = ios_sdk_zig_args(sdk_defines, "ios/build_device.zig")
+
     with {:ok, nif_args} <- project_nif_zig_args(:ios_device),
          {:ok, plugin_archives} <-
            build_plugin_static_archives(:ios_device, :ios, otp_root, mob_dir: mob_dir) do
@@ -4735,6 +4801,7 @@ defmodule MobDev.NativeBuild do
 
       args =
         base_args ++
+          sdk_args ++
           plugin_args ++
           nif_args ++
           sqlite_args ++
@@ -5042,6 +5109,7 @@ defmodule MobDev.NativeBuild do
          {:ok, nxeigen_archive} <- maybe_build_nxeigen(:ios_device),
          {:ok, tflite_build} <- maybe_build_tflite(:ios_device),
          {:ok, sdkroot} <- xcrun_sdk_path_device(),
+         {:ok, sdk_defines} <- ios_sdk_defines(sdkroot),
          erts_vsn = detect_erts_vsn(otp_root) || "erts-17.0",
          otp_release = detect_otp_release(otp_root) || "27",
          mob_dir = Path.expand(cfg[:mob_dir]),
@@ -5076,6 +5144,7 @@ defmodule MobDev.NativeBuild do
              erts_vsn,
              otp_release,
              sdkroot,
+             sdk_defines,
              epmd_build_src,
              inputs_dir,
              display_name,

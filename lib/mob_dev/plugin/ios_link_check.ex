@@ -167,10 +167,18 @@ defmodule MobDev.Plugin.IosLinkCheck do
   # they compile to, so macros (`#define HELPER static`), inactive `#if`
   # branches and included files count exactly as the app build sees them.
   # Same include paths as the app build's plugin NIF compile (build.zig,
-  # build_device.zig, Release): erts include, include/internal, the arch dir.
+  # build_device.zig, Release): erts include, include/internal, the arch dir;
+  # and, on ObjC sources, the same iOS SDK defines (MOB-201).
   defp plugin_symbols([], _sdk, _target_id, _otp_dir, _mob_dir, _dir), do: {:ok, MapSet.new()}
 
   defp plugin_symbols(sources, sdk, target_id, otp_dir, mob_dir, dir) do
+    with {:ok, version} <- MobDev.Toolchain.ios_sdk_version(sdk) do
+      sdk_defines = Enum.map(MobDev.Toolchain.ios_sdk_defines(version), &"-D#{&1}")
+      plugin_symbols(sources, sdk, target_id, otp_dir, mob_dir, dir, sdk_defines)
+    end
+  end
+
+  defp plugin_symbols(sources, sdk, target_id, otp_dir, mob_dir, dir, sdk_defines) do
     erts_includes =
       otp_dir
       |> Path.join("erts-*/include")
@@ -185,17 +193,19 @@ defmodule MobDev.Plugin.IosLinkCheck do
     sources
     |> Enum.with_index()
     |> Enum.reduce_while({:ok, MapSet.new()}, fn {source, i}, {:ok, acc} ->
-      case plugin_object_symbols(source, i, sdk, target_id, includes, dir) do
+      case plugin_object_symbols(source, i, sdk, sdk_defines, target_id, includes, dir) do
         {:ok, syms} -> {:cont, {:ok, MapSet.union(acc, syms)}}
         error -> {:halt, error}
       end
     end)
   end
 
-  defp plugin_object_symbols(source, i, sdk, target_id, includes, dir) do
+  defp plugin_object_symbols(source, i, sdk, sdk_defines, target_id, includes, dir) do
     obj = Path.join(dir, "plugin_nif_#{i}.o")
     name = Path.basename(source, Path.extname(source))
-    lang = if Path.extname(source) == ".m", do: ["-fobjc-arc", "-fmodules"], else: []
+
+    lang =
+      if Path.extname(source) == ".m", do: ["-fobjc-arc", "-fmodules" | sdk_defines], else: []
 
     args =
       ["-sdk", sdk, "clang", "-c", "-arch", "arm64", min_flag(target_id), "-w" | lang] ++
