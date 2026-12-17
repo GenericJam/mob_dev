@@ -169,7 +169,8 @@ defmodule MobDev.Emulators do
            devices: devices,
            image_installed?: deps.image_installed?
          },
-         {:ok, plan} <- create_plan(preset_id, opts, env) do
+         {:ok, plan} <- create_plan(preset_id, opts, env),
+         :ok <- refuse_leftover_dir(deps, plan.name) do
       result =
         with :ok <- run_avdmanager_create(deps, plan.args),
              do: configure_and_verify(deps, plan)
@@ -183,6 +184,19 @@ defmodule MobDev.Emulators do
           {:error, cleanup_note(reason, remove_partial(deps, plan.name))}
       end
     end
+  end
+
+  # `emulator -list-avds` lists an AVD by its `.ini`; a `<name>.avd` folder
+  # left without one is not listed, makes avdmanager fail ("in the way"), and
+  # is not this call's to remove.
+  defp refuse_leftover_dir(deps, name) do
+    dir = Path.join(deps.avd_home, "#{name}.avd")
+
+    if deps.dir?.(dir),
+      do:
+        {:error,
+         "An AVD named #{name} already exists (#{dir}). Pick another --name or delete it first."},
+      else: :ok
   end
 
   defp cleanup_note(reason, nil), do: reason

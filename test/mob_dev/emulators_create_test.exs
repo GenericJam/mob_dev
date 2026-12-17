@@ -52,9 +52,13 @@ defmodule MobDev.EmulatorsCreateTest do
       abi: "arm64-v8a",
       avd_home: home,
       cmd: cmd,
-      list_avds: fn -> {:ok, home |> File.ls!() |> Enum.map(&Path.rootname(&1, ".avd"))} end,
+      list_avds:
+        Keyword.get(overrides, :list_avds, fn ->
+          {:ok, home |> File.ls!() |> Enum.map(&Path.rootname(&1, ".avd"))}
+        end),
       image_installed?: fn _ -> true end,
-      dir?: fn dir -> String.ends_with?(dir, "data/misc/pixel_fold") end
+      dir?:
+        Keyword.get(overrides, :dir?, fn dir -> String.ends_with?(dir, "data/misc/pixel_fold") end)
     }
   end
 
@@ -117,5 +121,18 @@ defmodule MobDev.EmulatorsCreateTest do
              Emulators.create_android("pixel-fold", name: "Fold", deps: deps(home))
 
     refute_received {:created, _}
+  end
+
+  test "a leftover AVD folder without an .ini is refused, not blamed on this call",
+       %{tmp_dir: home} do
+    leftover = Path.join(home, "Fold.avd")
+    File.mkdir_p!(leftover)
+    deps = deps(home, list_avds: fn -> {:ok, []} end, dir?: &File.dir?/1)
+
+    assert {:error, message} = Emulators.create_android("pixel-fold", name: "Fold", deps: deps)
+    assert message =~ "An AVD named Fold already exists (#{leftover})"
+    refute_received {:created, _}
+    refute_received {:deleted, _}
+    assert File.dir?(leftover)
   end
 end

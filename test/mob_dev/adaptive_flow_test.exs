@@ -182,6 +182,18 @@ defmodule MobDev.AdaptiveFlowTest do
       assert {"hi\n", 0} = Adaptive.run_with_timeout("/bin/echo", ["hi"], 5_000)
       assert {_, 1} = Adaptive.run_with_timeout("/bin/sh", ["-c", "exit 1"], 5_000)
     end
+
+    test "a tool that runs out of time is an error, not a crash" do
+      assert {:error, message} = Adaptive.run_tool("/bin/sleep", ["30"], 200)
+      assert message == "sleep 30 did not answer within 200 ms"
+    end
+
+    test "a tool's exit status and output reach the error" do
+      assert {:ok, "hi\n"} = Adaptive.run_tool("/bin/echo", ["hi"], 5_000)
+
+      assert {:error, "sh -c echo broken; exit 3 exited 3: broken"} =
+               Adaptive.run_tool("/bin/sh", ["-c", "echo broken; exit 3"], 5_000)
+    end
   end
 
   describe "fold/2" do

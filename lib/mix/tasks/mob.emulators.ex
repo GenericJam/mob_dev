@@ -80,13 +80,17 @@ defmodule Mix.Tasks.Mob.Emulators do
 
   @impl Mix.Task
   def run(args) do
-    case parse_args(args) do
-      {:ok, :create, opts} -> do_create(opts)
-      {:ok, :presets, _opts} -> do_presets()
-      {:ok, :start, opts} -> do_start(opts)
-      {:ok, :stop, opts} -> do_stop(opts)
-      {:ok, :list, opts} -> do_list(opts)
-      {:error, message} -> Mix.raise(message)
+    if MobDev.TaskHelp.help_requested?(args) do
+      MobDev.TaskHelp.print_module_help(__MODULE__)
+    else
+      case parse_args(args) do
+        {:ok, :create, opts} -> do_create(opts)
+        {:ok, :presets, _opts} -> do_presets()
+        {:ok, :start, opts} -> do_start(opts)
+        {:ok, :stop, opts} -> do_stop(opts)
+        {:ok, :list, opts} -> do_list(opts)
+        {:error, message} -> Mix.raise(message)
+      end
     end
   end
 

@@ -839,17 +839,31 @@ defmodule MobDev.Adaptive do
   end
 
   defp run_adb(argv, timeout_ms) do
-    with {:ok, adb} <- adb_path() do
-      case run_with_timeout(adb, argv, timeout_ms) do
-        {output, 0} ->
-          {:ok, output}
+    with {:ok, adb} <- adb_path(), do: run_tool(adb, argv, timeout_ms)
+  end
 
-        {output, status} ->
-          {:error, "adb #{Enum.join(argv, " ")} exited #{status}: #{String.trim(output)}"}
+  @doc false
+  # `run_with_timeout/3` as the controls take it: `{:ok, output}` on exit 0,
+  # `{:error, why}` on any other exit or when the time is up.
+  @spec run_tool(String.t(), [String.t()], non_neg_integer()) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def run_tool(exe, argv, timeout_ms) do
+    command = Enum.join([Path.basename(exe) | argv], " ")
 
-        :timeout ->
-          {:error, "adb #{Enum.join(argv, " ")} did not answer within #{timeout_ms} ms"}
-      end
+    case run_with_timeout(exe, argv, timeout_ms) do
+      {:timeout, :killed} ->
+        {:error, "#{command} did not answer within #{timeout_ms} ms"}
+
+      {:timeout, kill_failure} ->
+        {:error,
+         "#{command} did not answer within #{timeout_ms} ms and could not be killed: " <>
+           kill_failure}
+
+      {output, 0} ->
+        {:ok, output}
+
+      {output, status} ->
+        {:error, "#{command} exited #{status}: #{String.trim(output)}"}
     end
   end
 
@@ -883,6 +897,9 @@ defmodule MobDev.Adaptive do
     end
   end
 
+  # A process that exits on its own between the deadline and the kill makes
+  # `kill` fail on a pid that is already gone; its exit status in the mailbox
+  # says so, and it counts as killed.
   defp kill_port(port) do
     result =
       case Port.info(port, :os_pid) do
@@ -891,8 +908,8 @@ defmodule MobDev.Adaptive do
       end
 
     close_port(port)
-    flush_port(port)
-    result
+    exited? = flush_port(port, false)
+    if exited?, do: :killed, else: result
   end
 
   defp kill_os_pid(pid) do
@@ -915,11 +932,12 @@ defmodule MobDev.Adaptive do
   def kill_command({:win32, _}, pid), do: {"taskkill", ["/F", "/T", "/PID", pid]}
   def kill_command(_unix, pid), do: {"kill", ["-9", pid]}
 
-  defp flush_port(port) do
+  defp flush_port(port, exited?) do
     receive do
-      {^port, _} -> flush_port(port)
+      {^port, {:exit_status, _}} -> flush_port(port, true)
+      {^port, _} -> flush_port(port, exited?)
     after
-      0 -> :ok
+      0 -> exited?
     end
   end
 
