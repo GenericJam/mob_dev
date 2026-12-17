@@ -35,6 +35,8 @@ end
 | `mix mob.watch` | Auto-push BEAMs on file save |
 | `mix mob.watch_stop` | Stop a running `mix mob.watch` |
 | `mix mob.devices` | List connected devices and their status |
+| `mix mob.emulators` | List, start and stop emulators/simulators; `--create PRESET` makes the foldable and tablet AVDs of Google's adaptive-app tests ([guide](guides/foldables_and_large_screens.md)) |
+| `mix mob.adaptive` | Fold, unfold, rotate, split screen, resize and plug a keyboard into an Android emulator, checking each took effect ([guide](guides/foldables_and_large_screens.md)) |
 | `mix mob.insider` | Observe the running dev app with [Insider](https://hexdocs.pm/insider): prints the `insider-lab live` target and commands, or runs one (`mix mob.insider capabilities --load`); mob_dev 0.7.37 or later ([see below](#observing-the-running-app-with-insider)) |
 | `mix mob.attest` | Prove a device is running the code you just pushed — compares module digests, not artifacts ([see below](#did-that-deploy-actually-land-mix-mobattest)) |
 | `mix mob.smoke` | Replay recorded `agent-device` UI flows on devices and check the app's own diagnostics held up ([see below](#smoke-flows-on-devices-mix-mobsmoke)) |

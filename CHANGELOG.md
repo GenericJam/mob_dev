@@ -2,6 +2,20 @@
 
 ### Added
 
+- **Foldable and large-screen test loop (MOB-621).** `mix mob.emulators
+  --create PRESET` creates the AVDs of Google's adaptive-app tests with
+  avdmanager: `foldable-1-1`, `foldable-4-3`, `pixel-fold`,
+  `pixel-9-pro-fold` and `medium-tablet` (`--presets` lists them, `--name`,
+  `--api`, `--tag`). It downloads nothing: a missing system image or device
+  profile stops it with the `sdkmanager` command to run. Hardware keyboard
+  input is on. On the current system images only the Pixel foldables fold;
+  the task says so when it creates a generic one.
+  `mix mob.adaptive` (and `MobDev.Adaptive`, for tests and agents) folds,
+  unfolds and half-opens a foldable emulator, rotates, enters and leaves
+  split screen, resizes the display (`600dp`, `1200x1800`) and plugs in a
+  virtual USB keyboard, and waits until the device shows each change. See
+  `guides/foldables_and_large_screens.md`.
+
 - **`mix mob.security_scan` takes an accept list.** A finding that does not
   apply to an app can be accepted in `mob.exs`
   (`config :mob_dev, security_scan: [accept: [%{id:, reason:, until:}]]`,

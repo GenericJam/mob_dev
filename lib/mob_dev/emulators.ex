@@ -1,6 +1,8 @@
 defmodule MobDev.Emulators do
   @moduledoc """
-  List, start, and stop Android emulators (AVDs) and iOS simulators.
+  List, start, and stop Android emulators (AVDs) and iOS simulators, and
+  create Android AVDs from the presets of Google's adaptive-app test matrix
+  (`android_presets/0`, `create_android/2`).
 
   Backs `mix mob.emulators`. Pure-ish — each function shells out to `emulator`,
   `adb`, or `xcrun simctl` exactly once and returns a parsed result. UI-shape
@@ -86,6 +88,277 @@ defmodule MobDev.Emulators do
           {output, _} -> {:error, "simctl failed: #{String.trim(output)}"}
         end
     end
+  end
+
+  # ── Creating ────────────────────────────────────────────────────────────────
+
+  @presets [
+    %{
+      id: "foldable-1-1",
+      device: "foldable_1_1",
+      label: "Foldable (1:1 inner display)",
+      avd: "Mob_Foldable_1_1"
+    },
+    %{
+      id: "foldable-4-3",
+      device: "foldable_4_3",
+      label: "Foldable (4:3 inner display)",
+      avd: "Mob_Foldable_4_3"
+    },
+    %{id: "pixel-fold", device: "pixel_fold", label: "Pixel Fold", avd: "Mob_Pixel_Fold"},
+    %{
+      id: "pixel-9-pro-fold",
+      device: "pixel_9_pro_fold",
+      label: "Pixel 9 Pro Fold",
+      avd: "Mob_Pixel_9_Pro_Fold"
+    },
+    %{
+      id: "medium-tablet",
+      device: "medium_tablet",
+      label: "Medium Tablet",
+      avd: "Mob_Medium_Tablet"
+    }
+  ]
+
+  @default_api 36
+  @default_tag "google_apis"
+
+  @typedoc "An AVD preset: `id` is what `--create` takes, `device` the avdmanager profile."
+  @type preset :: %{id: String.t(), device: String.t(), label: String.t(), avd: String.t()}
+
+  @doc """
+  The AVD presets `create_android/2` knows: the two foldables Google's
+  adaptive-app quality tests name (1:1 and 4:3 inner display), the Pixel Fold
+  and Pixel 9 Pro Fold, and a medium tablet.
+  """
+  @spec android_presets() :: [preset()]
+  def android_presets, do: @presets
+
+  @doc """
+  Creates an AVD from a preset with avdmanager, and checks it was created.
+
+  Downloads nothing. The system image (`system-images;android-<api>;<tag>;<abi>`)
+  must already be installed, and the preset's device profile must be known to
+  the installed command-line tools (`foldable_1_1` and `foldable_4_3` need
+  cmdline-tools 24 or newer). When either is missing the error carries the
+  exact `sdkmanager` command that installs it.
+
+  Options: `:name` (default `<preset avd>_API_<api>`), `:api` (default
+  #{@default_api}), `:tag` (default `"#{@default_tag}"`), `:abi` (default: the
+  host's, `arm64-v8a` or `x86_64`).
+
+  The AVD gets `hw.keyboard=yes` (avdmanager leaves it `no`; Android Studio
+  sets it), so the host keyboard reaches the emulator as a hardware keyboard.
+
+  The result's `:fold_states?` says whether the system image ships the
+  device-state configuration for the profile (`data/misc/<device>/`); without
+  it the emulator boots a foldable profile with its inner display only and
+  cannot fold. On the API 36 and 37 images only the Pixel foldables have one,
+  not the generic Foldable (1:1 / 4:3) profiles.
+  """
+  @spec create_android(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def create_android(preset_id, opts \\ []) do
+    with {:ok, sdk} <- sdk_root(),
+         {:ok, avdmanager} <- find_sdk_tool(sdk, "avdmanager"),
+         {:ok, existing} <- list_android(),
+         {:ok, devices} <- avdmanager_device_ids(avdmanager),
+         env = %{
+           sdk: sdk,
+           abi: opts[:abi] || host_abi(),
+           sdkmanager: sdk_tool_or_name(sdk, "sdkmanager"),
+           existing: Enum.map(existing, & &1.name),
+           devices: devices,
+           image_installed?: &File.exists?(Path.join(&1, "system.img"))
+         },
+         {:ok, plan} <- create_plan(preset_id, opts, env),
+         :ok <- run_avdmanager_create(avdmanager, plan.args),
+         :ok <- set_hardware_keyboard(plan.name),
+         {:ok, avd} <- verify_created(plan) do
+      {:ok,
+       Map.put(
+         avd,
+         :fold_states?,
+         File.dir?(Path.join([plan.image_dir, "data", "misc", plan.preset.device]))
+       )}
+    end
+  end
+
+  @doc false
+  # The pure part of `create_android/2`: which preset, which image, and the
+  # avdmanager arguments, or why not. `env.image_installed?` is called with
+  # the image directory; `env.devices` is `avdmanager list device -c`;
+  # `env.sdkmanager` is the path the install hints name.
+  @spec create_plan(String.t(), keyword(), map()) :: {:ok, map()} | {:error, String.t()}
+  def create_plan(preset_id, opts, env) do
+    api = Keyword.get(opts, :api, @default_api)
+    tag = Keyword.get(opts, :tag, @default_tag)
+    package = "system-images;android-#{api};#{tag};#{env.abi}"
+    image_dir = Path.join([env.sdk, "system-images", "android-#{api}", tag, env.abi])
+    sdkmanager = env.sdkmanager
+
+    with {:ok, preset} <- find_preset(preset_id) do
+      name = opts[:name] || "#{preset.avd}_API_#{api}"
+
+      cond do
+        name in env.existing ->
+          {:error, "An AVD named #{name} already exists. Pick another --name or delete it first."}
+
+        not env.image_installed?.(image_dir) ->
+          {:error,
+           "System image #{package} is not installed. Install it with:\n\n" <>
+             "    #{sdkmanager} \"#{package}\"\n\nmob_dev downloads nothing itself."}
+
+        preset.device not in env.devices ->
+          {:error,
+           "Device profile #{preset.device} (#{preset.label}) is unknown to the installed " <>
+             "command-line tools. Update them with:\n\n" <>
+             "    #{sdkmanager} \"cmdline-tools;latest\""}
+
+        true ->
+          {:ok,
+           %{
+             preset: preset,
+             name: name,
+             package: package,
+             image_dir: image_dir,
+             args: ["create", "avd", "-n", name, "-k", package, "-d", preset.device]
+           }}
+      end
+    end
+  end
+
+  defp find_preset(id) do
+    case Enum.find(@presets, &(&1.id == id)) do
+      nil ->
+        {:error,
+         "Unknown preset #{inspect(id)}. Presets: #{Enum.map_join(@presets, ", ", & &1.id)}."}
+
+      preset ->
+        {:ok, preset}
+    end
+  end
+
+  @doc false
+  @spec parse_device_ids(String.t()) :: [String.t()]
+  def parse_device_ids(output) do
+    output
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == "" or String.starts_with?(&1, ["Warning:", "Error:"])))
+  end
+
+  defp avdmanager_device_ids(avdmanager) do
+    case run_cmd(avdmanager, ["list", "device", "-c"]) do
+      {output, 0} -> {:ok, parse_device_ids(output)}
+      {output, _} -> {:error, "avdmanager list device failed: #{String.trim(output)}"}
+    end
+  end
+
+  # avdmanager asks "Do you wish to create a custom hardware profile? [no]"
+  # on stdin; System.cmd cannot write stdin, so answer through sh. The
+  # arguments travel as positional parameters, never through the shell
+  # string.
+  defp run_avdmanager_create(avdmanager, args) do
+    case System.cmd("sh", ["-c", ~s(printf 'no\\n' | "$0" "$@"), avdmanager | args],
+           stderr_to_stdout: true
+         ) do
+      {_, 0} -> :ok
+      {output, _} -> {:error, "avdmanager create avd failed: #{String.trim(output)}"}
+    end
+  end
+
+  defp set_hardware_keyboard(name) do
+    path = avd_config_path(name)
+
+    case File.read(path) do
+      {:ok, ini} -> File.write(path, put_ini_key(ini, "hw.keyboard", "yes"))
+      {:error, reason} -> {:error, "could not read #{path}: #{:file.format_error(reason)}"}
+    end
+  end
+
+  @doc false
+  # Sets `key=value` in an AVD config.ini, replacing an existing line.
+  @spec put_ini_key(String.t(), String.t(), String.t()) :: String.t()
+  def put_ini_key(ini, key, value) do
+    lines = String.split(ini, "\n", trim: true)
+    entry = "#{key}=#{value}"
+    key? = &(&1 |> String.split("=", parts: 2) |> hd() |> String.trim() == key)
+
+    lines =
+      if Enum.any?(lines, key?),
+        do: Enum.map(lines, &if(key?.(&1), do: entry, else: &1)),
+        else: lines ++ [entry]
+
+    Enum.join(lines, "\n") <> "\n"
+  end
+
+  @doc false
+  @spec parse_ini(String.t()) :: %{String.t() => String.t()}
+  def parse_ini(ini) do
+    ini
+    |> String.split("\n", trim: true)
+    |> Enum.flat_map(fn line ->
+      case String.split(line, "=", parts: 2) do
+        [k, v] -> [{String.trim(k), String.trim(v)}]
+        _ -> []
+      end
+    end)
+    |> Map.new()
+  end
+
+  # The effect, not avdmanager's exit code: the emulator lists the AVD and
+  # its config names the preset's device and image.
+  defp verify_created(plan) do
+    path = avd_config_path(plan.name)
+
+    with {:ok, avds} <- list_android(),
+         true <- Enum.any?(avds, &(&1.name == plan.name)) || :not_listed,
+         {:ok, ini} <- File.read(path) do
+      config = parse_ini(ini)
+      image = plan.package |> String.split(";") |> tl() |> Enum.join("/")
+
+      if config["hw.device.name"] == plan.preset.device and
+           String.starts_with?(config["image.sysdir.1"] || "", "system-images/#{image}") and
+           config["hw.keyboard"] == "yes" do
+        {:ok, %{name: plan.name, preset: plan.preset, package: plan.package, config: path}}
+      else
+        {:error, "AVD #{plan.name} was created but #{path} does not match the preset"}
+      end
+    else
+      :not_listed ->
+        {:error, "avdmanager succeeded but `emulator -list-avds` has no #{plan.name}"}
+
+      {:error, reason} when is_atom(reason) ->
+        {:error, "could not read #{path}: #{reason}"}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc false
+  @spec avd_config_path(String.t()) :: String.t()
+  def avd_config_path(name), do: Path.join([avd_home(), "#{name}.avd", "config.ini"])
+
+  defp avd_home do
+    cond do
+      dir = System.get_env("ANDROID_AVD_HOME") -> dir
+      dir = System.get_env("ANDROID_USER_HOME") -> Path.join(dir, "avd")
+      dir = System.get_env("ANDROID_EMULATOR_HOME") -> Path.join(dir, "avd")
+      true -> Path.expand("~/.android/avd")
+    end
+  end
+
+  defp sdk_tool_or_name(sdk, tool) do
+    case find_sdk_tool(sdk, tool) do
+      {:ok, path} -> path
+      {:error, _} -> tool
+    end
+  end
+
+  defp host_abi do
+    arch = to_string(:erlang.system_info(:system_architecture))
+    if String.starts_with?(arch, ["aarch64", "arm64"]), do: "arm64-v8a", else: "x86_64"
   end
 
   # ── Starting ────────────────────────────────────────────────────────────────
@@ -180,14 +453,8 @@ defmodule MobDev.Emulators do
   @spec find_emulator_binary(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
   def find_emulator_binary(project_dir \\ nil) do
     candidates =
-      [
-        sdk_dir_from_project(project_dir),
-        System.get_env("ANDROID_HOME"),
-        System.get_env("ANDROID_SDK_ROOT"),
-        Path.expand("~/Library/Android/sdk"),
-        Path.expand("~/Android/Sdk")
-      ]
-      |> Enum.reject(&is_nil/1)
+      project_dir
+      |> sdk_dir_candidates()
       |> Enum.map(&Path.join([&1, "emulator", "emulator"]))
 
     case Enum.find(candidates, &File.exists?/1) do
@@ -198,6 +465,49 @@ defmodule MobDev.Emulators do
 
       bin ->
         {:ok, bin}
+    end
+  end
+
+  defp sdk_dir_candidates(project_dir) do
+    Enum.reject(
+      [
+        sdk_dir_from_project(project_dir),
+        System.get_env("ANDROID_HOME"),
+        System.get_env("ANDROID_SDK_ROOT"),
+        Path.expand("~/Library/Android/sdk"),
+        Path.expand("~/Android/Sdk")
+      ],
+      &is_nil/1
+    )
+  end
+
+  # The SDK the emulator binary comes from, so avdmanager and the emulator
+  # read the same system images.
+  defp sdk_root do
+    with {:ok, bin} <- find_emulator_binary(), do: {:ok, bin |> Path.dirname() |> Path.dirname()}
+  end
+
+  @doc false
+  # `cmdline-tools/latest` first, then any other installed cmdline-tools
+  # version, then PATH.
+  @spec find_sdk_tool(String.t(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def find_sdk_tool(sdk, tool) do
+    versioned =
+      [sdk, "cmdline-tools", "*", "bin", tool]
+      |> Path.join()
+      |> Path.wildcard()
+      |> Enum.sort(:desc)
+
+    candidates = [Path.join([sdk, "cmdline-tools", "latest", "bin", tool]) | versioned]
+
+    case Enum.find(candidates, &File.exists?/1) || System.find_executable(tool) do
+      nil ->
+        {:error,
+         "Could not find #{tool} under #{sdk}/cmdline-tools. Install the Android SDK " <>
+           "Command-line Tools (Android Studio → SDK Manager → SDK Tools)."}
+
+      path ->
+        {:ok, path}
     end
   end
 
