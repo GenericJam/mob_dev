@@ -1,4 +1,4 @@
-## [0.7.42] - 2026-12-16
+## [Unreleased]
 
 ### Added
 
@@ -15,6 +15,10 @@
   split screen, resizes the display (`600dp`, `1200x1800`) and plugs in a
   virtual USB keyboard, and waits until the device shows each change. See
   `guides/foldables_and_large_screens.md`.
+
+## [0.7.42] - 2026-12-16
+
+### Added
 
 - **`mix mob.security_scan` takes an accept list.** A finding that does not
   apply to an app can be accepted in `mob.exs`
