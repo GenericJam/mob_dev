@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.7.42] - 2026-12-16
 
 ### Added
 
@@ -6,13 +6,17 @@
   apply to an app can be accepted in `mob.exs`
   (`config :mob_dev, security_scan: [accept: [%{id:, reason:, until:}]]`,
   with an optional `package:`) instead of skipping its whole layer. An
-  accepted finding stays in the reports, in a section of its own with the
-  reason and the date (`accepted: true`, `reason` and `until` in the JSON),
-  and no longer counts: `--strict`, `mix mob.release --security-gate` and
-  `mix mob.security_scan.log --strict` pass on it. An entry past its `until`
-  date accepts nothing and is a `:high` finding itself; one that matches no
-  finding is a `⚠` note. An invalid list stops the scan with an error.
-  See `guides/security_scan.md`. (#205, @jeanparpaillon)
+  accepted finding stays in the reports, with the reason and the date: in a
+  section of its own in the terminal and markdown reports, marked
+  `accepted until …` in `SECURITY_HISTORY.md`. It no longer counts:
+  `--strict`, `mix mob.release --security-gate` and
+  `mix mob.security_scan.log --strict` pass on it. An entry still accepts on
+  its `until` date (UTC) and expires the day after; an expired entry accepts
+  nothing and is a `:high` finding itself (`MOB-ACCEPT-EXPIRED-<id>`, in an
+  `accept_list` layer); one that matches no finding is a `⚠` note. An
+  invalid list stops the scan with an error. In `--json`, every finding now
+  carries `accepted`, `reason` and `until` (`false`/`null` when not
+  accepted). See `guides/security_scan.md`. (#205, @jeanparpaillon)
 
 ## [0.7.41] - 2026-12-12
 
