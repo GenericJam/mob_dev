@@ -39,8 +39,8 @@ defmodule Mix.Tasks.Mob.DevicesTest do
 
       hints = Devices.target_hints([wireless])
 
-      assert ~s|  mix mob.deploy --device "#{serial}"| in hints
-      assert ~s|  mix mob.battery_bench_android --no-build --device "#{serial}"| in hints
+      assert ~s|  mix mob.deploy --device '#{serial}'| in hints
+      assert ~s|  mix mob.battery_bench_android --no-build --device '#{serial}'| in hints
     end
   end
 end

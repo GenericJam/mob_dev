@@ -3,6 +3,8 @@ defmodule MobDev.DeviceTest do
 
   alias MobDev.Device
 
+  doctest MobDev.Device, only: [cli_id: 1]
+
   # ── short_id/1 ──────────────────────────────────────────────────────────────
 
   describe "short_id/1" do
@@ -105,7 +107,48 @@ defmodule MobDev.DeviceTest do
 
     test "quotes a wireless-debugging serial with a space and parentheses" do
       assert Device.cli_id("adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp") ==
-               ~s|"adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"|
+               "'adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp'"
+    end
+
+    test "writes an embedded single quote as '\\''" do
+      assert Device.cli_id("it's") == ~S('it'\''s')
+      assert Device.cli_id("'") == ~S(''\''')
+    end
+
+    test "quotes an ID that ends in a newline" do
+      assert Device.cli_id("emulator-5554\n") == "'emulator-5554\n'"
+    end
+
+    # The mDNS service name is chosen by the device: whatever it holds, a shell
+    # given the quoted ID reads back that ID, and expands or runs nothing.
+    test "a POSIX shell reads back exactly the ID, expanding nothing" do
+      for id <- [
+            "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp",
+            "two  spaces",
+            "it's",
+            "''",
+            ~S(say "hi"),
+            ~S(a"b),
+            "$(echo pwned)",
+            "`echo pwned`",
+            "$HOME",
+            "${HOME}",
+            ~S(back\slash),
+            "trailing\\",
+            "line\nbreak",
+            "tab\there",
+            "semi;colon && or || pipe | amp &",
+            "glob * ? [a]",
+            "~tilde",
+            "#hash",
+            "<in >out",
+            "-leading-dash"
+          ] do
+        {out, 0} = System.cmd("sh", ["-c", "printf '%s' " <> Device.cli_id(id)])
+
+        assert out == id,
+               "#{inspect(id)} quoted as #{Device.cli_id(id)} read back as #{inspect(out)}"
+      end
     end
   end
 

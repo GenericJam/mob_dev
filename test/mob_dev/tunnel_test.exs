@@ -136,6 +136,36 @@ defmodule MobDev.TunnelTest do
       assert Tunnel.forward_owner(list, 9119) == "emulator-5554"
     end
 
+    # adb checks no endpoint for whitespace: the last two fields are not the
+    # local and the remote side.
+    test "a remote endpoint that contains a space is not part of the serial" do
+      list = """
+      emulator-5554 tcp:9333 localfilesystem:/tmp/mob socket
+      emulator-5556 tcp:9444 localabstract:mob dist server
+      """
+
+      assert Tunnel.forward_owner(list, 9333) == "emulator-5554"
+      assert Tunnel.forward_owner(list, 9444) == "emulator-5556"
+    end
+
+    test "a serial and a remote endpoint that both contain spaces" do
+      list = """
+      #{@mdns} tcp:9333 localfilesystem:/tmp/mob socket
+      #{@mdns} tcp:9444 localabstract:mob dist server
+      """
+
+      assert Tunnel.forward_owner(list, 9333) == @mdns
+      assert Tunnel.forward_owner(list, 9444) == @mdns
+    end
+
+    # The old parser passed this too. It holds the new one to a non-empty
+    # remote: without that, the `tcp:9555` remote is read as the host port.
+    test "a remote tcp: endpoint is not taken for the host port" do
+      list = "emulator-5554 localabstract:mob tcp:9555\n"
+
+      assert Tunnel.forward_owner(list, 9555) == nil
+    end
+
     test "a port nobody forwards has no owner, even when another port contains its digits" do
       assert Tunnel.forward_owner(@list, 911) == nil
       assert Tunnel.forward_owner(@list, 9100) == nil

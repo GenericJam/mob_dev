@@ -413,6 +413,14 @@ Real fix: `sim_runtime_dir/0` should detect `ios/build.zig` and use
 - **Compile-time regex literals are unsafe** on Elixir 1.19 / OTP 28.0. Use
   `Regex.compile!("...", "flags")` for runtime compilation. Already swept in
   0.3.17 — don't reintroduce.
+- **An adb serial is not one word.** A device connected over wireless
+  debugging is listed under its mDNS service name, which the device chooses:
+  `adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp`, and it could hold `'`,
+  `$(...)` or a newline. Read `adb devices`, not `-l`, and split on the tab;
+  read `adb forward --list` around its `tcp:<port>` field
+  (`Tunnel.forward_owner/2`), never by whitespace. A serial printed into a
+  command someone will copy goes through `Device.cli_id/1` (single quotes).
+  GenericJam/mob_dev#209.
 - **Plugin signatures cover `Sign.build_inputs/2`, nothing else.** A new
   `Merge` gatherer (or build step) that reads a file from the plugin directory
   must be added there, or the file is unsigned. A change that would make

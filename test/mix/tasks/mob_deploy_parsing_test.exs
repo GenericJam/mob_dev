@@ -204,6 +204,22 @@ defmodule Mix.Tasks.Mob.DeployParsingTest do
       assert message =~ "Unrecognized or invalid"
     end
 
+    test "a positional argument is refused with the --device it was meant for, quoted" do
+      message =
+        Deploy.positional_arguments_message([
+          "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp",
+          "x"
+        ])
+
+      assert message =~
+               "takes no positional arguments, got: adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp, x"
+
+      assert message =~
+               "Did you mean `--device 'adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp'`?"
+
+      assert Deploy.positional_arguments_message(["ZY22"]) =~ "`--device ZY22`"
+    end
+
     test "the message does not claim the equals form is required" do
       # It was, before `join_dashed_values/1` landed in the same commit that
       # wrote this advice. Telling someone their working spelling is wrong is
