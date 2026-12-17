@@ -161,8 +161,21 @@ defmodule MobDev.AdaptiveFlowTest do
 
     test "an adb that never answers is killed when the time is up" do
       started = System.monotonic_time(:millisecond)
-      assert :timeout = Adaptive.run_with_timeout("/bin/sleep", ["30"], 200)
+      assert {:timeout, :killed} = Adaptive.run_with_timeout("/bin/sleep", ["30"], 200)
       assert System.monotonic_time(:millisecond) - started < 5_000
+    end
+
+    test "one that keeps writing is killed when the time is up too" do
+      started = System.monotonic_time(:millisecond)
+      assert {:timeout, :killed} = Adaptive.run_with_timeout("/usr/bin/yes", [], 200)
+      assert System.monotonic_time(:millisecond) - started < 5_000
+    end
+
+    test "the kill command per host" do
+      assert Adaptive.kill_command({:unix, :darwin}, "42") == {"kill", ["-9", "42"]}
+
+      assert Adaptive.kill_command({:win32, :nt}, "42") ==
+               {"taskkill", ["/F", "/T", "/PID", "42"]}
     end
 
     test "an answer within the time is returned with its status" do
@@ -265,6 +278,27 @@ defmodule MobDev.AdaptiveFlowTest do
       assert move == Adaptive.wm_shell(["splitscreen", "moveToSideStage", "#{task}", "1"])
     end
 
+    test "the app on the other side, or beside another app, is not done" do
+      script = fn
+        ["shell", "cmd", "package", "resolve-activity" | rest] ->
+          {:ok, "priority=0\n#{List.last(rest)}/.Main\n"}
+
+        _ ->
+          {:ok, ""}
+      end
+
+      {opts, _} =
+        device([raw("api36_pixel_fold_opened.txt"), raw("api36_pixel_fold_split.txt")], script)
+
+      assert {:error, _} = Adaptive.split(@serial, @clock_pkg, [position: :left] ++ opts)
+
+      {opts, _} =
+        device([raw("api36_pixel_fold_opened.txt"), raw("api36_pixel_fold_split.txt")], script)
+
+      assert {:error, _} =
+               Adaptive.split(@serial, @clock_pkg, [with: "com.android.chrome"] ++ opts)
+    end
+
     test "unsplit waits until the task covers the display" do
       {opts, calls} =
         device([
@@ -299,6 +333,8 @@ defmodule MobDev.AdaptiveFlowTest do
       assert message =~ "display size 1600x1840 did not take effect"
       assert message =~ "put the previous display size back"
       assert commands(calls.()) == [~w(shell wm size 1600x1840), ~w(shell wm size reset)]
+      # the rollback ran inside the same 2000 ms
+      assert opts[:clock].() <= 2_000
     end
 
     test "when putting it back fails too, the error names the command" do

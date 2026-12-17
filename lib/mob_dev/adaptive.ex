@@ -29,13 +29,15 @@ defmodule MobDev.Adaptive do
       rotation. `:auto` runs `wm user-rotation free` and waits until the
       rotation is reported free.
     * `split/3`, `unsplit/3` — the WM Shell's `splitscreen moveToSideStage`
-      and `exitSplitScreen`; the app's task gets bounds narrower than the
-      display, or the full display back.
+      and `exitSplitScreen`; the app's and the partner's tasks are both in
+      split bounds with the app on the requested side, or the app's task
+      has the full display back.
     * `resize/3`, `reset_size/2` — `wm size WxH` and `wm size reset`; the
       default display's size becomes WxH. This resizes the whole display,
       which the app sees as a window resize (new
       `screenWidthDp`/`smallestScreenWidthDp`); it is not a freeform window.
-      A resize that does not take effect puts the previous size back.
+      A resize that does not take effect puts the previous size back, within
+      the same timeout.
     * `attach_keyboard/2`, `detach_keyboard/2` — a virtual USB keyboard
       through the `uinput` shell command; the input service lists it as an
       external keyboard, then stops listing it.
@@ -429,8 +431,8 @@ defmodule MobDev.Adaptive do
   Launches the partner app (`:with`, default `#{@default_partner}`) so it is
   on top, then moves `package`'s task to the side stage (`:position`,
   `:right` (default; bottom in portrait) or `:left` (top)). The app must
-  already be running. Waits until the app's task is visible and narrower or
-  shorter than the display.
+  already be running. Waits until the app and the partner are both visible
+  in split bounds, the app on the requested side.
   """
   @spec split(String.t(), String.t(), keyword()) :: {:ok, t()} | {:error, String.t()}
   def split(serial, package, opts \\ []) do
@@ -444,7 +446,7 @@ defmodule MobDev.Adaptive do
          {:ok, _} <- call(ctx, ["shell", "am", "start", "-W", "-n", activity]),
          {:ok, _} <-
            call(ctx, wm_shell(["splitscreen", "moveToSideStage", "#{task_id}", position])) do
-      await(ctx, "#{package} in split screen", &split?(&1, package))
+      await(ctx, "#{package} in split screen", &split_settled?(&1, package, partner, position))
     end
   end
 
@@ -462,6 +464,21 @@ defmodule MobDev.Adaptive do
       await(ctx, "#{package} full screen", fn state ->
         match?(%{visible: true}, app_task(state, package)) and not split?(state, package)
       end)
+    end
+  end
+
+  @doc false
+  # Split is done when the app and the partner are both visible in split
+  # bounds, and the app is on the requested side: position "0" (left or
+  # top) starts at the display's origin, "1" (right or bottom) does not.
+  @spec split_settled?(t(), String.t(), String.t(), String.t()) :: boolean()
+  def split_settled?(%__MODULE__{} = state, package, partner, position) do
+    with true <- split?(state, package) and split?(state, partner),
+         %{bounds: {l, t, _, _}} <- app_task(state, package) do
+      at_origin? = l == 0 and t == 0
+      if position == "0", do: at_origin?, else: not at_origin?
+    else
+      _ -> false
     end
   end
 
@@ -517,18 +534,23 @@ defmodule MobDev.Adaptive do
   display reports it.
 
   When it does not take effect, the size the display had before (its
-  previous override, or none) is put back, and the error says whether that
-  worked; if it did not, it names the command that does.
+  previous override, or none) is put back, within the same `:timeout` (the
+  last quarter of it, at most 5 s, is kept for that), and the error says
+  whether that worked; if it did not, it names the command that does.
   """
   @spec resize(String.t(), {pos_integer(), pos_integer()}, keyword()) ::
           {:ok, t()} | {:error, String.t()}
   def resize(serial, {w, h} = size, opts \\ []) when w > 0 and h > 0 do
     ctx = context(serial, opts)
+    # The rollback runs inside the same timeout: the resize itself may use
+    # all but the last quarter (at most 5 s) of it.
+    reserve = min(div(ctx.timeout, 4), 5_000)
+    attempt = %{ctx | deadline: ctx.deadline - reserve, timeout: ctx.timeout - reserve}
 
-    with {:ok, before} <- snapshot(ctx) do
+    with {:ok, before} <- snapshot(attempt) do
       result =
-        with {:ok, _} <- call(ctx, ["shell", "wm", "size", "#{w}x#{h}"]) do
-          await(ctx, "display size #{w}x#{h}", &size_settled?(&1, size))
+        with {:ok, _} <- call(attempt, ["shell", "wm", "size", "#{w}x#{h}"]) do
+          await(attempt, "display size #{w}x#{h}", &size_settled?(&1, size))
         end
 
       case result do
@@ -536,7 +558,7 @@ defmodule MobDev.Adaptive do
           {:ok, state}
 
         {:error, reason} ->
-          {:error, reason <> "; " <> restore_size(serial, before.override_size, opts)}
+          {:error, reason <> "; " <> restore_size(ctx, before.override_size)}
       end
     end
   end
@@ -560,11 +582,9 @@ defmodule MobDev.Adaptive do
     end
   end
 
-  # A failed resize must not leave the override it set behind. This gets its
-  # own deadline: the resize's is spent by the time we get here.
-  defp restore_size(serial, previous, opts) do
-    ctx = context(serial, opts)
-
+  # A failed resize must not leave the override it set behind. It runs in
+  # what is left of the resize's timeout.
+  defp restore_size(ctx, previous) do
     args =
       case previous do
         nil -> ["shell", "wm", "size", "reset"]
@@ -575,7 +595,7 @@ defmodule MobDev.Adaptive do
          {:ok, _} <- await(ctx, "display size restore", &size_settled?(&1, previous)) do
       "put the previous display size back"
     else
-      {:error, _} -> recovery_hint(serial, previous)
+      {:error, _} -> recovery_hint(ctx.serial, previous)
     end
   end
 
@@ -834,10 +854,13 @@ defmodule MobDev.Adaptive do
   end
 
   @doc false
-  # Runs `exe` with `args` and returns `{output, exit_status}`, or `:timeout`
-  # after killing it when it has not exited within `timeout_ms`.
+  # Runs `exe` with `args` and returns `{output, exit_status}`, or
+  # `{:timeout, kill}` after killing it when it has not exited within
+  # `timeout_ms`; `kill` is `:killed` or why it could not be killed. The
+  # deadline is checked on every message, so a process that keeps writing
+  # cannot hold the call past it.
   @spec run_with_timeout(String.t(), [String.t()], non_neg_integer()) ::
-          {String.t(), integer()} | :timeout
+          {String.t(), integer()} | {:timeout, :killed | String.t()}
   def run_with_timeout(exe, args, timeout_ms) do
     port =
       Port.open({:spawn_executable, exe}, [:binary, :exit_status, :stderr_to_stdout, args: args])
@@ -846,36 +869,51 @@ defmodule MobDev.Adaptive do
   end
 
   defp collect(port, acc, deadline) do
-    receive do
-      {^port, {:data, data}} -> collect(port, [acc | data], deadline)
-      {^port, {:exit_status, status}} -> {IO.iodata_to_binary(acc), status}
-    after
-      max(deadline - System.monotonic_time(:millisecond), 0) ->
-        kill_port(port)
-        :timeout
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:timeout, kill_port(port)}
+    else
+      receive do
+        {^port, {:data, data}} -> collect(port, [acc | data], deadline)
+        {^port, {:exit_status, status}} -> {IO.iodata_to_binary(acc), status}
+      after
+        remaining -> {:timeout, kill_port(port)}
+      end
     end
   end
 
   defp kill_port(port) do
-    case Port.info(port, :os_pid) do
-      {:os_pid, pid} -> kill_os_pid(Integer.to_string(pid))
-      nil -> :ok
-    end
+    result =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> kill_os_pid(Integer.to_string(pid))
+        nil -> :killed
+      end
 
     close_port(port)
     flush_port(port)
+    result
   end
 
   defp kill_os_pid(pid) do
-    {exe, args} =
-      case :os.type() do
-        {:win32, _} -> {"taskkill", ["/F", "/PID", pid]}
-        _ -> {"kill", ["-9", pid]}
-      end
+    {exe, args} = kill_command(:os.type(), pid)
 
-    if path = System.find_executable(exe), do: System.cmd(path, args, stderr_to_stdout: true)
-    :ok
+    case System.find_executable(exe) do
+      nil ->
+        "no `#{exe}` to kill pid #{pid} with"
+
+      path ->
+        case System.cmd(path, args, stderr_to_stdout: true) do
+          {_, 0} -> :killed
+          {output, status} -> "`#{exe}` exited #{status}: #{String.trim(output)}"
+        end
+    end
   end
+
+  @doc false
+  @spec kill_command({atom(), atom()}, String.t()) :: {String.t(), [String.t()]}
+  def kill_command({:win32, _}, pid), do: {"taskkill", ["/F", "/T", "/PID", pid]}
+  def kill_command(_unix, pid), do: {"kill", ["-9", pid]}
 
   defp flush_port(port) do
     receive do

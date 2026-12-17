@@ -1,0 +1,2 @@
+# Verbatim `adb shell` output, trailing whitespace included.
+*.txt -whitespace

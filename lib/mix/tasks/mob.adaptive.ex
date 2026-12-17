@@ -179,8 +179,10 @@ defmodule Mix.Tasks.Mob.Adaptive do
 
     with {:ok, state} <- Adaptive.state(serial, opts),
          {:ok, size} <- Adaptive.parse_size_spec(spec, state) do
-      left = max(timeout - (System.monotonic_time(:millisecond) - started), 1)
-      Adaptive.resize(serial, size, Keyword.put(opts, :timeout, left))
+      case timeout - (System.monotonic_time(:millisecond) - started) do
+        left when left > 0 -> Adaptive.resize(serial, size, Keyword.put(opts, :timeout, left))
+        _ -> {:error, "timed out after #{timeout} ms reading the display before resizing"}
+      end
     end
   end
 

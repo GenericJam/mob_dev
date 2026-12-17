@@ -131,7 +131,7 @@ defmodule MobDev.AdaptiveTest do
 
   describe "config_current?/1 and tasks_within_display?/1" do
     test "real states are current" do
-      for name <- File.ls!(@fixtures) do
+      for name <- File.ls!(@fixtures), String.ends_with?(name, ".txt") do
         state = fixture(name)
         assert Adaptive.config_current?(state), name
         assert Adaptive.tasks_within_display?(state), name

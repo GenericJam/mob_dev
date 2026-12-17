@@ -37,7 +37,7 @@ controls:
 |---|---|---|
 | fold / unfold / half-open | emulator console `fold`, `unfold`, `posture 2` | device-state committed `CLOSED` / `OPENED` / `HALF_OPENED`, and display 0 has moved screen |
 | rotate | `wm user-rotation lock N` / `free` | display 0 reports the rotation and `wm user-rotation` the lock / `free` |
-| split / unsplit | WM Shell `splitscreen moveToSideStage` / `exitSplitScreen` (after starting a partner app) | the app's task is narrower or shorter than the display / covers it |
+| split / unsplit | WM Shell `splitscreen moveToSideStage` / `exitSplitScreen` (after starting a partner app) | the app's and the partner's tasks are both in split bounds, the app on the requested side / the app's task covers the display |
 | resize | `wm size WxH` / `reset` | override reported and display 0's `cur` size matches |
 | keyboard | `uinput -` registering a USB keyboard, closing stdin to unplug it | `dumpsys input` lists (or stops listing) it as an external keyboard |
 
@@ -66,7 +66,8 @@ and the sleep are options, which is how the tests drive whole flows
 (transitions, timeouts, failed probes, KO replies) against a scripted adb.
 
 A resize that does not take effect puts the previous size back (the previous
-override, or none) under its own deadline, and says so; if that fails too, the
+override, or none) within the same timeout (the last quarter of it, at most
+5 s, is kept for that), and says so; if that fails too, the
 error names the `adb … wm size` command that does. `--create` removes an AVD
 that avdmanager created but that failed configuration or verification (or
 names the `avdmanager delete avd` command), so a retry is not refused as
