@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.7.44] - 2026-12-17
 
 ### Added
 
@@ -10,8 +10,9 @@
   26.x. The dev builds pass it to the app's `ios/build.zig` and
   `ios/build_device.zig` as `-Dios_sdk_defines`, which needs the build files
   of mob_new's next release; an app whose build files predate it still
-  builds, with that code compiled out, and the build and `mix mob.doctor`
-  warn about each such file (mob_new's CHANGELOG lists the edits). The
+  builds, with that code compiled out; `mix mob.doctor` warns about each
+  such file, and so does the build when its SDK is 27.1 or later (mob_new's
+  CHANGELOG lists the edits). The
   plugin link check compiles other plugins' ObjC NIFs with the same defines.
   See
   `decisions/2026-12-17-ios-sdk-defines-from-mob-dev.md`.
