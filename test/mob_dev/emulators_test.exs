@@ -233,6 +233,16 @@ defmodule MobDev.EmulatorsTest do
     end
   end
 
+  describe "tools_version/1" do
+    test "orders command-line tools versions numerically, latest-style names last" do
+      paths =
+        ~w(/sdk/cmdline-tools/9.0/bin/avdmanager /sdk/cmdline-tools/24.0/bin/avdmanager /sdk/cmdline-tools/old/bin/avdmanager)
+
+      assert Enum.sort_by(paths, &Emulators.tools_version/1, :desc) ==
+               ~w(/sdk/cmdline-tools/24.0/bin/avdmanager /sdk/cmdline-tools/9.0/bin/avdmanager /sdk/cmdline-tools/old/bin/avdmanager)
+    end
+  end
+
   describe "parse_device_ids/1" do
     test "drops the SDK XML version warning avdmanager prints first" do
       output = """

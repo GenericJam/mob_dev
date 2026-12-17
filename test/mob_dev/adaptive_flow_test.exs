@@ -89,6 +89,33 @@ defmodule MobDev.AdaptiveFlowTest do
     end
   end
 
+  describe "a stack list that did not parse" do
+    test "is an error, so task bounds are never skipped" do
+      empty_stacks =
+        Regex.replace(
+          Regex.compile!("(@@MOB@@ 0\n)[^@]*(@@MOB@@ 0\n?)$"),
+          raw("api36_pixel_fold_opened.txt"),
+          "\\1\\2"
+        )
+
+      {opts, _} = device([empty_stacks])
+      assert {:error, "state probe output has no tasks"} = Adaptive.state(@serial, opts)
+    end
+
+    test "never counts as settled while waiting" do
+      empty_stacks =
+        Regex.replace(
+          Regex.compile!("(@@MOB@@ 0\n)[^@]*(@@MOB@@ 0\n?)$"),
+          raw("api36_pixel_fold_rotated_locked.txt"),
+          "\\1\\2"
+        )
+
+      {opts, _} = device([raw("api36_pixel_fold_opened.txt"), empty_stacks])
+      assert {:error, message} = Adaptive.rotate(@serial, 90, opts)
+      assert message =~ "has no tasks"
+    end
+  end
+
   describe "rotate/3" do
     test "locks the rotation and waits until the display reports it" do
       {opts, calls} =
@@ -162,6 +189,28 @@ defmodule MobDev.AdaptiveFlowTest do
 
       assert commands(calls.()) == [~w(emu fold)]
       assert [_, _, _, _, _] = calls.()
+    end
+
+    test "unfold waits for OPENED and the inner screen" do
+      closed = raw("api36_pixel_fold_closed.txt")
+      committed_not_moved = String.replace(closed, "name='CLOSED'", "name='OPENED'")
+      {opts, calls} = device([closed, committed_not_moved, raw("api36_pixel_fold_opened.txt")])
+
+      assert {:ok, %Adaptive{posture: :opened, display_size: {2208, 1840}}} =
+               Adaptive.unfold(@serial, opts)
+
+      assert commands(calls.()) == [~w(emu unfold)]
+      assert [_, _, _, _] = calls.()
+    end
+
+    test "half-open sends posture 2 and waits for HALF_OPENED" do
+      opened = raw("api36_pixel_fold_opened.txt")
+      half = String.replace(opened, "name='OPENED'", "name='HALF_OPENED'")
+      {opts, calls} = device([opened, opened, half])
+
+      assert {:ok, %Adaptive{posture: :half_opened}} = Adaptive.half_open(@serial, opts)
+      assert commands(calls.()) == [~w(emu posture 2)]
+      assert [_, _, _, _] = calls.()
     end
 
     test "a KO from the emulator console is an error" do
@@ -283,6 +332,41 @@ defmodule MobDev.AdaptiveFlowTest do
     end
   end
 
+  describe "reset_size/2" do
+    test "waits until the override is gone and the display is back" do
+      resized =
+        raw("api36_pixel_fold_opened.txt")
+        |> String.replace(
+          "Physical size: 2208x1840\n",
+          "Physical size: 2208x1840\nOverride size: 1600x1840\n"
+        )
+        |> String.replace(" cur=2208x1840", " cur=1600x1840")
+        |> String.replace("sw701dp w841dp h701dp", "sw610dp w610dp h701dp")
+        |> String.replace("[0,0][2208,1840]", "[0,0][1600,1840]")
+
+      {opts, calls} = device([resized, resized, raw("api36_pixel_fold_opened.txt")])
+
+      assert {:ok, %Adaptive{override_size: nil, display_size: {2208, 1840}}} =
+               Adaptive.reset_size(@serial, opts)
+
+      assert commands(calls.()) == [~w(shell wm size reset)]
+      assert [_, _, _, _] = calls.()
+    end
+
+    test "names the command when the override stays" do
+      resized =
+        String.replace(
+          raw("api36_pixel_fold_opened.txt"),
+          "Physical size: 2208x1840\n",
+          "Physical size: 2208x1840\nOverride size: 1600x1840\n"
+        )
+
+      {opts, _} = device([resized])
+      assert {:error, message} = Adaptive.reset_size(@serial, opts)
+      assert message =~ "run `adb -s emulator-5554 shell wm size reset`"
+    end
+  end
+
   describe "attach_keyboard/2 and detach_keyboard/2" do
     @listed "Devices:\n  14: Mob USB Keyboard\n    Classes: KEYBOARD | ALPHAKEY | EXTERNAL\n"
 
@@ -309,6 +393,16 @@ defmodule MobDev.AdaptiveFlowTest do
 
       assert :ok = Adaptive.detach_keyboard(keyboard, opts)
       assert_received :closed
+      # listed twice more after the close, then gone: the detach waited.
+      assert Agent.get(inputs, & &1) == ["Devices:\n"]
+    end
+
+    test "a keyboard that stays listed after the close is an error" do
+      {opts, _} = device([raw("api36_pixel_fold_opened.txt")], fn _ -> {:ok, @listed} end)
+      keyboard = %{serial: @serial, stream: %{close: fn -> :ok end}}
+
+      assert {:error, "keyboard detached did not take effect" <> _} =
+               Adaptive.detach_keyboard(keyboard, opts)
     end
 
     test "a keyboard that never shows up is unplugged and reported" do

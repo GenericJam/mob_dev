@@ -171,10 +171,16 @@ defmodule Mix.Tasks.Mob.Adaptive do
   defp execute(serial, {:unsplit, pkg}, opts), do: Adaptive.unsplit(serial, package(pkg), opts)
   defp execute(serial, :reset_size, opts), do: Adaptive.reset_size(serial, opts)
 
+  # One --timeout for the whole command: the resize gets what the state
+  # read left.
   defp execute(serial, {:resize, spec}, opts) do
+    started = System.monotonic_time(:millisecond)
+    timeout = Keyword.get(opts, :timeout, 20_000)
+
     with {:ok, state} <- Adaptive.state(serial, opts),
          {:ok, size} <- Adaptive.parse_size_spec(spec, state) do
-      Adaptive.resize(serial, size, opts)
+      left = max(timeout - (System.monotonic_time(:millisecond) - started), 1)
+      Adaptive.resize(serial, size, Keyword.put(opts, :timeout, left))
     end
   end
 

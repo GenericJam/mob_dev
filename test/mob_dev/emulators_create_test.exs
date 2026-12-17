@@ -23,18 +23,25 @@ defmodule MobDev.EmulatorsCreateTest do
       ["-c", _script, @avdmanager, "create", "avd", "-n", name, "-k", _pkg, "-d", preset_device] ->
         send(test, {:created, name})
         dir = Path.join(home, "#{name}.avd")
-        File.mkdir_p!(dir)
 
-        File.write!(Path.join(dir, "config.ini"), """
-        hw.device.name=#{device || preset_device}
-        hw.keyboard=no
-        image.sysdir.1=system-images/android-36/google_apis/arm64-v8a/
-        """)
+        if Keyword.get(overrides, :writes?, true) do
+          File.mkdir_p!(dir)
+
+          File.write!(Path.join(dir, "config.ini"), """
+          hw.device.name=#{device || preset_device}
+          hw.keyboard=no
+          image.sysdir.1=system-images/android-36/google_apis/arm64-v8a/
+          """)
+        end
 
         {"", Keyword.get(overrides, :create_status, 0)}
 
       @avdmanager, ["delete", "avd", "-n", name] ->
         send(test, {:deleted, name})
+
+        unless Keyword.get(overrides, :delete_leaves?, false),
+          do: File.rm_rf!(Path.join(home, "#{name}.avd"))
+
         {"", Keyword.get(overrides, :delete_status, 0)}
     end
 
@@ -72,25 +79,34 @@ defmodule MobDev.EmulatorsCreateTest do
     assert message =~ "does not match the preset"
     assert message =~ "removed the partly created AVD Fold"
     assert_received {:deleted, "Fold"}
+    refute File.exists?(Path.join(home, "Fold.avd"))
   end
 
-  test "when removing it fails, the error names the command", %{tmp_dir: home} do
+  test "an avdmanager that fails after writing the AVD has it removed too", %{tmp_dir: home} do
     assert {:error, message} =
-             Emulators.create_android("pixel-fold",
-               name: "Fold",
-               deps: deps(home, device: "pixel_9", delete_status: 1)
-             )
-
-    assert message =~ "`#{@avdmanager} delete avd -n Fold`"
-  end
-
-  test "an avdmanager failure leaves nothing to clean up", %{tmp_dir: home} do
-    assert {:error, "avdmanager create avd failed" <> _} =
              Emulators.create_android("pixel-fold",
                name: "Fold",
                deps: deps(home, create_status: 1)
              )
 
+    assert message =~ "avdmanager create avd failed"
+    assert message =~ "removed the partly created AVD Fold"
+    refute File.exists?(Path.join(home, "Fold.avd"))
+  end
+
+  test "a delete that leaves the AVD is not reported as a removal", %{tmp_dir: home} do
+    deps = deps(home, device: "pixel_9", delete_leaves?: true)
+    assert {:error, message} = Emulators.create_android("pixel-fold", name: "Fold", deps: deps)
+    assert message =~ "`#{@avdmanager} delete avd -n Fold`"
+    refute message =~ "removed"
+  end
+
+  test "an avdmanager that fails before writing anything leaves nothing to clean up",
+       %{tmp_dir: home} do
+    deps = deps(home, create_status: 1, writes?: false)
+    assert {:error, message} = Emulators.create_android("pixel-fold", name: "Fold", deps: deps)
+    assert message =~ "avdmanager create avd failed"
+    refute message =~ "partly created"
     refute_received {:deleted, _}
   end
 

@@ -102,9 +102,9 @@ first.
   turns a silent change into an error.
 - **Rotation locks and size overrides persist on the device.** The task only
   acts on a physical device when it is named with `--device`.
-- **No API 37 fixture yet.** The API 37.0 system image requires emulator 37.x,
-  and updating the shared emulator package while other emulators run on the
-  machine was not safe; the fixtures are API 35 and 36. Add API 37 ones with
-  MOB-619.
+- **API 37.** The fixtures cover API 35, 36 and 37.0 (emulator 37.3.10).
+  *Corrected 2026-12-17: an earlier revision of this record said there was no
+  API 37 fixture because the 37.0 image needs emulator 37.x; the image and
+  emulator were then installed and the fixture captured.*
 - **cmdline-tools 24 or newer** is needed for `foldable_1_1` and
   `foldable_4_3`; older tools get the `sdkmanager "cmdline-tools;latest"` hint.

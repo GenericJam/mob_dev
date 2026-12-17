@@ -169,18 +169,24 @@ defmodule MobDev.Emulators do
            devices: devices,
            image_installed?: deps.image_installed?
          },
-         {:ok, plan} <- create_plan(preset_id, opts, env),
-         :ok <- run_avdmanager_create(deps, plan.args) do
-      case configure_and_verify(deps, plan) do
+         {:ok, plan} <- create_plan(preset_id, opts, env) do
+      result =
+        with :ok <- run_avdmanager_create(deps, plan.args),
+             do: configure_and_verify(deps, plan)
+
+      case result do
         {:ok, avd} ->
           fold_dir = Path.join([plan.image_dir, "data", "misc", plan.preset.device])
           {:ok, Map.put(avd, :fold_states?, deps.dir?.(fold_dir))}
 
         {:error, reason} ->
-          {:error, reason <> "; " <> remove_partial(deps, plan.name)}
+          {:error, cleanup_note(reason, remove_partial(deps, plan.name))}
       end
     end
   end
+
+  defp cleanup_note(reason, nil), do: reason
+  defp cleanup_note(reason, note), do: reason <> "; " <> note
 
   # What `create_android/2` touches outside itself. `opts[:deps]` replaces
   # it whole in tests: `cmd` (exe, args -> {output, status}), `list_avds`,
@@ -217,13 +223,28 @@ defmodule MobDev.Emulators do
     with :ok <- set_hardware_keyboard(deps, plan.name), do: verify_created(deps, plan)
   end
 
-  # A failure after avdmanager created the AVD leaves one the next run
-  # refuses as existing: remove it, or say how.
+  # A failed create can still leave an AVD (avdmanager failing late, or the
+  # configuration or verification failing), which the next run refuses as
+  # existing. Whatever the failure, remove one if it is there, and only say
+  # it is gone once it is.
   defp remove_partial(deps, name) do
-    case deps.cmd.(deps.avdmanager, ["delete", "avd", "-n", name]) do
-      {_, 0} -> "removed the partly created AVD #{name}"
-      {_, _} -> "remove the partly created AVD with `#{deps.avdmanager} delete avd -n #{name}`"
+    if avd_present?(deps, name) do
+      deps.cmd.(deps.avdmanager, ["delete", "avd", "-n", name])
+
+      if avd_present?(deps, name),
+        do: "remove the partly created AVD with `#{deps.avdmanager} delete avd -n #{name}`",
+        else: "removed the partly created AVD #{name}"
     end
+  end
+
+  defp avd_present?(deps, name) do
+    listed? =
+      case deps.list_avds.() do
+        {:ok, names} -> name in names
+        {:error, _} -> false
+      end
+
+    listed? or deps.dir?.(Path.join(deps.avd_home, "#{name}.avd"))
   end
 
   @doc false
@@ -544,7 +565,7 @@ defmodule MobDev.Emulators do
       [sdk, "cmdline-tools", "*", "bin", tool]
       |> Path.join()
       |> Path.wildcard()
-      |> Enum.sort(:desc)
+      |> Enum.sort_by(&tools_version/1, :desc)
 
     candidates = [Path.join([sdk, "cmdline-tools", "latest", "bin", tool]) | versioned]
 
@@ -556,6 +577,19 @@ defmodule MobDev.Emulators do
 
       path ->
         {:ok, path}
+    end
+  end
+
+  @doc false
+  # `cmdline-tools/<version>/bin/<tool>` -> comparable version, so 24.0
+  # sorts above 9.0; names that are not versions sort lowest.
+  @spec tools_version(String.t()) :: [integer()]
+  def tools_version(path) do
+    dir = path |> Path.dirname() |> Path.dirname() |> Path.basename()
+
+    case Regex.run(Regex.compile!("^\\d+(\\.\\d+)*$"), dir) do
+      [version | _] -> version |> String.split(".") |> Enum.map(&String.to_integer/1)
+      nil -> [-1]
     end
   end
 

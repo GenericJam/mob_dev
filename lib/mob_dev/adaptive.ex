@@ -189,8 +189,14 @@ defmodule MobDev.Adaptive do
     :screen_dp
   ]
 
+  # A device always has root tasks (the launcher's at least), so a stack
+  # list without any is output that did not parse, not an empty screen.
   defp require_complete(state) do
-    case Enum.filter(@required, &is_nil(Map.fetch!(state, &1))) do
+    missing =
+      Enum.filter(@required, &is_nil(Map.fetch!(state, &1))) ++
+        if(state.tasks == [], do: [:tasks], else: [])
+
+    case missing do
       [] -> {:ok, state}
       missing -> {:error, "state probe output has no #{Enum.join(missing, ", ")}"}
     end
@@ -852,12 +858,23 @@ defmodule MobDev.Adaptive do
 
   defp kill_port(port) do
     case Port.info(port, :os_pid) do
-      {:os_pid, pid} -> System.cmd("kill", ["-9", Integer.to_string(pid)], stderr_to_stdout: true)
+      {:os_pid, pid} -> kill_os_pid(Integer.to_string(pid))
       nil -> :ok
     end
 
     close_port(port)
     flush_port(port)
+  end
+
+  defp kill_os_pid(pid) do
+    {exe, args} =
+      case :os.type() do
+        {:win32, _} -> {"taskkill", ["/F", "/PID", pid]}
+        _ -> {"kill", ["-9", pid]}
+      end
+
+    if path = System.find_executable(exe), do: System.cmd(path, args, stderr_to_stdout: true)
+    :ok
   end
 
   defp flush_port(port) do
