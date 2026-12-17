@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.7.43] - 2026-12-17
 
 ### Added
 
@@ -8,15 +8,27 @@
   `pixel-9-pro-fold` and `medium-tablet` (`--presets` lists them, `--name`,
   `--api`, `--tag`). It downloads nothing: a missing system image or device
   profile stops it with the `sdkmanager` command to run. Hardware keyboard
-  input is on, and an AVD that fails verification is removed again. On the current system images only the Pixel foldables fold;
-  the task says so when it creates a generic one.
-  `mix mob.adaptive` (and `MobDev.Adaptive`, for tests and agents) folds,
-  unfolds and half-opens a foldable emulator, rotates, enters and leaves
-  split screen, resizes the display (`600dp`, `1200x1800`) and plugs in a
+  input is on, and an AVD that fails verification is removed again. On the
+  current system images only the Pixel foldables fold; the task says so when
+  it creates a generic one.
+  `mix mob.adaptive` (and `MobDev.Adaptive`, for tests and agents; Android 12
+  / API 31 or newer) folds, unfolds and half-opens a foldable emulator,
+  rotates, enters and leaves split screen, resizes the display (`600dp`,
+  `1200x1800`) and plugs in a
   virtual USB keyboard, and waits (within `--timeout`, adb included) until
   WindowManager shows each change; a resize that does not take effect is
   undone. See
   `guides/foldables_and_large_screens.md`.
+
+### Changed
+
+- **`mix mob.emulators` checks its arguments.** An unknown option, a negated
+  switch (`--no-stop`), a stray argument, two actions at once
+  (`--start --stop`), an option the action does not read (`--id` without
+  `--start` or `--stop`, `--name`/`--api`/`--tag` without `--create`), or
+  `--stop` with both `--id` and `--all` now stops the task with an error
+  instead of being ignored. `--list`, `--start --id`, `--stop --id` and
+  `--stop --all` work as before.
 
 ## [0.7.42] - 2026-12-16
 

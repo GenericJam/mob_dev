@@ -96,9 +96,19 @@ defmodule Mix.Tasks.Mob.Emulators do
 
   @actions [:create, :presets, :start, :stop, :list]
 
+  # The options each action reads; anything else given with it is an error.
+  @action_options %{
+    list: [:list, :android, :ios],
+    presets: [:presets],
+    start: [:start, :id],
+    stop: [:stop, :id, :all, :android, :ios],
+    create: [:create, :name, :api, :tag]
+  }
+
   @doc false
   # argv -> {action, opts}. Unknown options, bad values (`--api banana`),
-  # stray arguments and two actions at once are errors, not ignored.
+  # negated switches (`--no-stop`), stray arguments, two actions at once and
+  # an option the action does not read are errors, not ignored.
   @spec parse_args([String.t()]) :: {:ok, atom(), keyword()} | {:error, String.t()}
   def parse_args(args) do
     case OptionParser.parse(args, strict: @switches) do
@@ -117,23 +127,44 @@ defmodule Mix.Tasks.Mob.Emulators do
     end
   end
 
+  # OptionParser turns `--no-stop` into `stop: false`; an action is picked by
+  # the key alone, so `--no-stop --all` would stop everything.
   defp select_action(opts) do
-    create_only = Enum.filter([:name, :api, :tag], &Keyword.has_key?(opts, &1))
+    negated = for {key, false} <- opts, do: "--no-#{key}"
 
-    case Enum.filter(@actions, &Keyword.has_key?(opts, &1)) do
-      [_, _ | _] = many ->
-        {:error, "Pick one of #{Enum.map_join(many, ", ", &"--#{&1}")}."}
-
-      action when action != [:create] and create_only != [] ->
-        {:error, "#{Enum.map_join(create_only, ", ", &"--#{&1}")} only go with --create."}
-
-      [] ->
-        {:ok, :list, opts}
-
-      [action] ->
-        {:ok, action, opts}
+    with [] <- negated,
+         {:ok, action} <- single_action(opts),
+         :ok <- only_action_options(action, opts),
+         :ok <- id_or_all(action, opts) do
+      {:ok, action, opts}
+    else
+      [_ | _] -> {:error, "Invalid option(s): #{Enum.join(negated, ", ")}"}
+      {:error, _} = error -> error
     end
   end
+
+  defp single_action(opts) do
+    case Enum.filter(@actions, &Keyword.has_key?(opts, &1)) do
+      [] -> {:ok, :list}
+      [action] -> {:ok, action}
+      many -> {:error, "Pick one of #{Enum.map_join(many, ", ", &"--#{&1}")}."}
+    end
+  end
+
+  defp only_action_options(action, opts) do
+    case Keyword.keys(opts) -- Map.fetch!(@action_options, action) do
+      [] -> :ok
+      extra -> {:error, "#{Enum.map_join(extra, ", ", &"--#{&1}")} do not go with --#{action}."}
+    end
+  end
+
+  defp id_or_all(:stop, opts) do
+    if Keyword.has_key?(opts, :id) and Keyword.has_key?(opts, :all),
+      do: {:error, "--stop takes --id or --all, not both."},
+      else: :ok
+  end
+
+  defp id_or_all(_action, _opts), do: :ok
 
   defp format_invalid({switch, nil}), do: switch
   defp format_invalid({switch, value}), do: "#{switch} #{value}"

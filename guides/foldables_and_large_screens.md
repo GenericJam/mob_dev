@@ -33,6 +33,8 @@ device-state configuration that makes an emulator fold for `pixel_fold`,
 
 ## 2. Drive the changes
 
+The device must run Android 12 (API 31) or newer.
+
 ```bash
 mix mob.adaptive state                 # posture, rotation, size, dp, visible tasks
 mix mob.adaptive fold                  # unfold, half-open

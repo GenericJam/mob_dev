@@ -6,7 +6,8 @@ defmodule Mix.Tasks.Mob.Adaptive do
   @moduledoc """
   Drives the configuration changes of Google's adaptive-app quality tests
   (rotation, fold and unfold, split screen, window resize) on a booted
-  Android emulator or device, and checks that each one took effect.
+  Android emulator or device, and checks that each one took effect. Needs
+  Android 12 (API 31) or newer.
 
   ## Usage
 
