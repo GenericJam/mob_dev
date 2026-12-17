@@ -159,7 +159,8 @@ defmodule MobDev.MixProject do
         "guides/slim_release.md": [title: "Slim Release (bundle size)"],
         "guides/publishing_to_testflight.md": [title: "Publishing to TestFlight (iOS)"],
         "guides/publishing_to_google_play.md": [title: "Publishing to Google Play (Android)"],
-        "guides/python_embedding.md": [title: "Embedded CPython (iOS)"]
+        "guides/python_embedding.md": [title: "Embedded CPython (iOS)"],
+        "guides/foldables_and_large_screens.md": [title: "Foldables and large screens"]
       ],
       groups_for_extras: [
         Guides: ~r/guides\/.*/

@@ -164,6 +164,119 @@ defmodule MobDev.EmulatorsTest do
     end
   end
 
+  # ── create_plan/3 — which preset, which image, or why not ───────────────────
+
+  describe "create_plan/3" do
+    defp env,
+      do: %{
+        sdk: "/sdk",
+        abi: "arm64-v8a",
+        sdkmanager: "/sdk/cmdline-tools/latest/bin/sdkmanager",
+        existing: ["Pixel_8_API_34"],
+        devices: [
+          "foldable_1_1",
+          "foldable_4_3",
+          "pixel_fold",
+          "pixel_9_pro_fold",
+          "medium_tablet"
+        ],
+        image_installed?: &(&1 == "/sdk/system-images/android-36/google_apis/arm64-v8a")
+      }
+
+    test "builds the avdmanager arguments for an installed image" do
+      assert {:ok, plan} = Emulators.create_plan("foldable-1-1", [], env())
+
+      assert plan.name == "Mob_Foldable_1_1_API_36"
+      assert plan.package == "system-images;android-36;google_apis;arm64-v8a"
+
+      assert plan.args ==
+               ~w(create avd -n Mob_Foldable_1_1_API_36 -k system-images;android-36;google_apis;arm64-v8a -d foldable_1_1)
+    end
+
+    test "every preset maps to its own avdmanager profile" do
+      for preset <- Emulators.android_presets() do
+        assert {:ok, %{args: args}} = Emulators.create_plan(preset.id, [], env())
+        assert List.last(args) == preset.device
+      end
+    end
+
+    test "--name and --api are honoured" do
+      env = %{env() | image_installed?: fn _ -> true end}
+      assert {:ok, plan} = Emulators.create_plan("pixel-fold", [name: "My_Fold", api: 35], env)
+      assert plan.name == "My_Fold"
+      assert plan.package == "system-images;android-35;google_apis;arm64-v8a"
+    end
+
+    test "a missing system image names the exact sdkmanager command and creates nothing" do
+      assert {:error, message} = Emulators.create_plan("foldable-4-3", [api: 34], env())
+
+      assert message =~
+               ~s(/sdk/cmdline-tools/latest/bin/sdkmanager "system-images;android-34;google_apis;arm64-v8a")
+    end
+
+    test "a profile the command-line tools don't know asks for newer tools" do
+      env = %{env() | devices: ["pixel_fold", "medium_tablet"]}
+      assert {:error, message} = Emulators.create_plan("foldable-1-1", [], env)
+      assert message =~ ~s(/sdk/cmdline-tools/latest/bin/sdkmanager "cmdline-tools;latest")
+    end
+
+    test "refuses to overwrite an existing AVD" do
+      assert {:error, message} =
+               Emulators.create_plan("pixel-fold", [name: "Pixel_8_API_34"], env())
+
+      assert message =~ "already exists"
+    end
+
+    test "an unknown preset lists the known ones" do
+      assert {:error, message} = Emulators.create_plan("fold", [], env())
+      assert message =~ "foldable-1-1, foldable-4-3, pixel-fold"
+    end
+  end
+
+  describe "tools_version/1" do
+    test "orders command-line tools versions numerically, latest-style names last" do
+      paths =
+        ~w(/sdk/cmdline-tools/9.0/bin/avdmanager /sdk/cmdline-tools/24.0/bin/avdmanager /sdk/cmdline-tools/old/bin/avdmanager)
+
+      assert Enum.sort_by(paths, &Emulators.tools_version/1, :desc) ==
+               ~w(/sdk/cmdline-tools/24.0/bin/avdmanager /sdk/cmdline-tools/9.0/bin/avdmanager /sdk/cmdline-tools/old/bin/avdmanager)
+    end
+  end
+
+  describe "parse_device_ids/1" do
+    test "drops the SDK XML version warning avdmanager prints first" do
+      output = """
+      Warning: This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered.
+      foldable_1_1
+      foldable_4_3
+      7.6in Foldable
+      """
+
+      assert Emulators.parse_device_ids(output) == [
+               "foldable_1_1",
+               "foldable_4_3",
+               "7.6in Foldable"
+             ]
+    end
+  end
+
+  describe "put_ini_key/3" do
+    test "replaces an existing key" do
+      assert Emulators.put_ini_key("hw.gpu.enabled=no\nhw.keyboard=no\n", "hw.keyboard", "yes") ==
+               "hw.gpu.enabled=no\nhw.keyboard=yes\n"
+    end
+
+    test "does not touch keys that only share a prefix" do
+      ini = "hw.keyboard.charmap=qwerty2\nhw.keyboard.lid=yes\n"
+
+      assert Emulators.parse_ini(Emulators.put_ini_key(ini, "hw.keyboard", "yes")) == %{
+               "hw.keyboard" => "yes",
+               "hw.keyboard.charmap" => "qwerty2",
+               "hw.keyboard.lid" => "yes"
+             }
+    end
+  end
+
   # ── find_emulator_binary/1 — path resolution ────────────────────────────────
 
   describe "find_emulator_binary/1" do

@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.Mob.Emulators do
   use Mix.Task
 
-  @shortdoc "List, start, and stop Android emulators / iOS simulators"
+  @shortdoc "List, create, start, and stop Android emulators / iOS simulators"
 
   @moduledoc """
   Manage virtual devices: Android emulators (AVDs) and iOS simulators.
@@ -20,12 +20,45 @@ defmodule Mix.Tasks.Mob.Emulators do
       mix mob.emulators --stop --id 78354490
       mix mob.emulators --stop --all           # everything booted
 
+      mix mob.emulators --presets              # the AVD presets --create takes
+      mix mob.emulators --create foldable-1-1
+      mix mob.emulators --create foldable-4-3 --name My_Fold --api 35
+
   `--id` accepts the same display IDs `mix mob.devices` shows, plus AVD
   names. For Android the running serial (`emulator-5554`) also works.
 
-  Out of scope: creating new AVDs or installing simulator runtimes — those
-  involve license acceptance and multi-GB downloads. Use Android Studio /
-  Xcode for that.
+  ## Creating Android AVDs
+
+  `--create PRESET` creates an AVD with avdmanager from one of the presets
+  of Google's adaptive-app test matrix:
+
+    * `foldable-1-1` — Foldable (1:1 inner display)
+    * `foldable-4-3` — Foldable (4:3 inner display)
+    * `pixel-fold` — Pixel Fold
+    * `pixel-9-pro-fold` — Pixel 9 Pro Fold
+    * `medium-tablet` — Medium Tablet
+
+  The AVD is named `<preset>_API_<api>` (for example
+  `Mob_Foldable_1_1_API_36`) unless `--name` is given. `--api` picks the
+  system image's API level (default 36), `--tag` its variant (default
+  `google_apis`); the ABI is the host's. Hardware keyboard input is turned
+  on, so the host keyboard types into the emulator as an external keyboard.
+
+  On the API 36 and 37 system images only the Pixel foldables can fold:
+  the generic Foldable (1:1 and 4:3) profiles boot with their inner display
+  and no fold states, because the images ship no device-state configuration
+  for them. The task says so when it creates one. Use them for the 1:1 and
+  4:3 inner-display checks (letterboxing, multi-window), and `pixel-fold` or
+  `pixel-9-pro-fold` for fold and unfold.
+
+  Nothing is downloaded: the system image must already be installed, and
+  the two generic foldable profiles need command-line tools 24 or newer.
+  When either is missing the task prints the `sdkmanager` command that
+  installs it and stops. Installing iOS simulator runtimes stays out of
+  scope (use Xcode).
+
+  Fold, posture, rotation, split screen and window size of a booted AVD
+  are `mix mob.adaptive`.
   """
 
   alias MobDev.{Device, Emulators}
@@ -37,19 +70,73 @@ defmodule Mix.Tasks.Mob.Emulators do
     android: :boolean,
     ios: :boolean,
     id: :string,
-    all: :boolean
+    all: :boolean,
+    create: :string,
+    presets: :boolean,
+    name: :string,
+    api: :string,
+    tag: :string
   ]
 
   @impl Mix.Task
   def run(args) do
-    {opts, _, _} = OptionParser.parse(args, switches: @switches)
-
-    cond do
-      opts[:start] -> do_start(opts)
-      opts[:stop] -> do_stop(opts)
-      true -> do_list(opts)
+    if MobDev.TaskHelp.help_requested?(args) do
+      MobDev.TaskHelp.print_module_help(__MODULE__)
+    else
+      case parse_args(args) do
+        {:ok, :create, opts} -> do_create(opts)
+        {:ok, :presets, _opts} -> do_presets()
+        {:ok, :start, opts} -> do_start(opts)
+        {:ok, :stop, opts} -> do_stop(opts)
+        {:ok, :list, opts} -> do_list(opts)
+        {:error, message} -> Mix.raise(message)
+      end
     end
   end
+
+  @actions [:create, :presets, :start, :stop, :list]
+
+  @doc false
+  # argv -> {action, opts}. Unknown options, bad values (`--api banana`),
+  # stray arguments and two actions at once are errors, not ignored.
+  @spec parse_args([String.t()]) :: {:ok, atom(), keyword()} | {:error, String.t()}
+  def parse_args(args) do
+    case OptionParser.parse(args, strict: @switches) do
+      {opts, [], []} ->
+        if opts[:api] && not Regex.match?(Regex.compile!("^\\d+(\\.\\d+)?$"), opts[:api]) do
+          {:error, "Invalid option(s): --api #{opts[:api]} (an API level like 36 or 37.0)"}
+        else
+          select_action(opts)
+        end
+
+      {_opts, [], invalid} ->
+        {:error, "Invalid option(s): #{Enum.map_join(invalid, ", ", &format_invalid/1)}"}
+
+      {_opts, rest, _} ->
+        {:error, "Unexpected argument(s): #{Enum.join(rest, " ")}"}
+    end
+  end
+
+  defp select_action(opts) do
+    create_only = Enum.filter([:name, :api, :tag], &Keyword.has_key?(opts, &1))
+
+    case Enum.filter(@actions, &Keyword.has_key?(opts, &1)) do
+      [_, _ | _] = many ->
+        {:error, "Pick one of #{Enum.map_join(many, ", ", &"--#{&1}")}."}
+
+      action when action != [:create] and create_only != [] ->
+        {:error, "#{Enum.map_join(create_only, ", ", &"--#{&1}")} only go with --create."}
+
+      [] ->
+        {:ok, :list, opts}
+
+      [action] ->
+        {:ok, action, opts}
+    end
+  end
+
+  defp format_invalid({switch, nil}), do: switch
+  defp format_invalid({switch, value}), do: "#{switch} #{value}"
 
   # ── List ──────────────────────────────────────────────────────────────────
 
@@ -83,7 +170,9 @@ defmodule Mix.Tasks.Mob.Emulators do
 
     case Emulators.list_android() do
       {:ok, []} ->
-        IO.puts("  (no AVDs configured — create one in Android Studio)")
+        IO.puts(
+          "  (no AVDs configured — `mix mob.emulators --create foldable-1-1`, or Android Studio)"
+        )
 
       {:ok, avds} ->
         Enum.each(avds, &print_avd/1)
@@ -123,6 +212,45 @@ defmodule Mix.Tasks.Mob.Emulators do
       "  #{dot}  #{bold()}#{pad(s.name, 28)}#{reset()} #{s.runtime}  #{dim()}(#{state}#{short_id})#{reset()}"
     )
   end
+
+  # ── Create ────────────────────────────────────────────────────────────────
+
+  defp do_presets do
+    IO.puts("#{cyan()}Android AVD presets (mix mob.emulators --create PRESET)#{reset()}")
+
+    Enum.each(Emulators.android_presets(), fn p ->
+      IO.puts("  #{bold()}#{pad(p.id, 15)}#{reset()} #{p.label}  #{dim()}(#{p.device})#{reset()}")
+    end)
+  end
+
+  defp do_create(opts) do
+    create_opts = Keyword.take(opts, [:name, :api, :tag])
+
+    case Emulators.create_android(opts[:create], create_opts) do
+      {:ok, avd} ->
+        IO.puts(
+          "#{green()}Created#{reset()} #{bold()}#{avd.name}#{reset()} " <>
+            "(#{avd.preset.label}, #{avd.package})"
+        )
+
+        IO.puts("  #{dim()}#{avd.config}#{reset()}")
+
+        if foldable?(avd.preset) and not avd.fold_states? do
+          IO.puts(
+            "  #{yellow()}This system image has no device-state configuration for " <>
+              "#{avd.preset.device}: the AVD has the inner display's size but cannot fold. " <>
+              "For fold and unfold, use pixel-fold or pixel-9-pro-fold.#{reset()}"
+          )
+        end
+
+        IO.puts("  Start it with `mix mob.emulators --start --id #{avd.name}`.")
+
+      {:error, reason} ->
+        Mix.raise(reason)
+    end
+  end
+
+  defp foldable?(%{device: device}), do: String.contains?(device, "fold")
 
   # ── Start ─────────────────────────────────────────────────────────────────
 
