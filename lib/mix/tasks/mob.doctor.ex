@@ -357,7 +357,10 @@ defmodule Mix.Tasks.Mob.Doctor do
 
     cond do
       Toolchain.duo_supported?(xcode_version, sdk_version) ->
-        [{:ok, "iPhone Duo", "supported (#{found})", nil}]
+        [
+          {:ok, "iPhone Duo",
+           "supported (#{found}) — builds define #{Toolchain.duo_sdk_define()}", nil}
+        ]
 
       Enum.all?(known, fn {_, v} -> v >= Toolchain.duo_min_version() end) ->
         unread = Enum.map_join(unknown, " and ", &elem(&1, 0))
@@ -370,7 +373,8 @@ defmodule Mix.Tasks.Mob.Doctor do
       true ->
         [
           {:warn, "iPhone Duo", "unsupported (needs Xcode #{min}+) — selected: #{found}",
-           "Builds still work; only iPhone Duo support needs Xcode #{min}. Install it and select it\n" <>
+           "Builds still work, with mob's iPhone Duo code (#{Toolchain.duo_sdk_define()}) compiled\n" <>
+             "out; it needs Xcode #{min}. Install it and select it\n" <>
              "(use the path you installed it at):\n" <>
              "  sudo xcode-select -s /Applications/Xcode-#{min}.app\n" <>
              "or for one shell:\n" <>
@@ -741,6 +745,7 @@ defmodule Mix.Tasks.Mob.Doctor do
         check_plugin_build_options(),
         check_exqlite_build_option(),
         check_ios_zig_build_root(),
+        check_ios_sdk_defines_option(),
         check_inactive_nif_plugins(),
         check_component_event_jni(),
         check_sheet_dismiss_wire_shape(),
@@ -1157,6 +1162,33 @@ defmodule Mix.Tasks.Mob.Doctor do
            "the mob/ios Swift glob isn't a configure dependency, so a Swift file " <>
              "mob adds is missed until the zig cache is cleared", @swift_glob_fix}
       end
+    end
+  end
+
+  # MOB-201. The native build passes -Dios_sdk_defines (MOB_IOS_SDK_27_1, ...)
+  # only to a build file that declares the option; an older one builds with
+  # mob's code for newer iOS SDKs, iPhone Duo's included, compiled out.
+  defp check_ios_sdk_defines_option do
+    for path <- ["ios/build.zig", "ios/build_device.zig"],
+        {:ok, content} <- [File.read(path)],
+        row <- __ios_sdk_defines_check__(path, content),
+        do: row
+  end
+
+  @doc false
+  # Pure kernel of check_ios_sdk_defines_option/0. Public for tests.
+  @spec __ios_sdk_defines_check__(String.t(), String.t()) :: [tuple()]
+  def __ios_sdk_defines_check__(path, content) do
+    if MobDev.NativeBuild.ios_build_file_takes_sdk_defines?(content) do
+      []
+    else
+      [
+        {:warn, "iOS SDK defines (#{path})",
+         "doesn't declare the ios_sdk_defines option, so mob's code for newer iOS " <>
+           "SDKs (#{Toolchain.duo_sdk_define()}: iPhone Duo) is compiled out of the app",
+         "Port the ios_sdk_defines option from mob_new's ios/build.zig.eex and " <>
+           "ios/build_device.zig.eex; mob_new's CHANGELOG (MOB-201) lists the edits."}
+      ]
     end
   end
 

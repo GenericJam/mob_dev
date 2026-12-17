@@ -123,6 +123,7 @@ defmodule MobDev.ToolchainXcodeTest do
       assert duo =~ "unsupported (needs Xcode 27.1+)"
       assert duo =~ "Xcode 27.0, iOS SDK 27.0"
       assert fix =~ "DEVELOPER_DIR"
+      assert fix =~ "(MOB_IOS_SDK_27_1) compiled\nout"
     end
 
     test "Xcode 26.6 selected through DEVELOPER_DIR" do
@@ -160,7 +161,7 @@ defmodule MobDev.ToolchainXcodeTest do
                {:ok, "iPhone Duo", duo, nil}
              ] = rows
 
-      assert duo =~ "supported"
+      assert duo == "supported (Xcode 27.1, iOS SDK 27.1) — builds define MOB_IOS_SDK_27_1"
     end
 
     test "a selected Xcode-beta.app is labelled beta" do
