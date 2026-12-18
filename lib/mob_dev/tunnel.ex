@@ -204,12 +204,43 @@ defmodule MobDev.Tunnel do
 
   # `{serial, host_port}` for each `<serial> tcp:P tcp:P` line.
   defp tcp_forwards(forward_list) do
-    for line <- String.split(forward_list, "\n", trim: true),
-        [owner, "tcp:" <> host, "tcp:" <> remote] <- [String.split(line)],
+    for {owner, "tcp:" <> host, "tcp:" <> remote} <- forwards(forward_list),
         host == remote,
         {port, ""} <- [Integer.parse(host)],
         do: {owner, port}
   end
+
+  # `{serial, local, remote}` for each line of `adb forward --list` whose local
+  # side is a host port (`tcp:<port>`), the only forwards this module reads.
+  # adb separates the three fields with one space and checks none of them for
+  # whitespace: the serial of a device connected over wireless debugging can
+  # contain a space (`adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp`), and
+  # so can a `localabstract:` or `localfilesystem:` remote. The serial is all
+  # that precedes the first `tcp:<port>` field after its first word, the
+  # remote all that follows it. Fields are split on one space, as adb prints
+  # them, and joined back the same way, so a serial with a run of spaces
+  # survives. A device name that itself holds a ` tcp:<port> ` word is cut
+  # there: that device misses its own forward, but cannot claim another's.
+  defp forwards(forward_list) do
+    for line <- String.split(forward_list, "\n", trim: true),
+        {serial, local, remote} <- [split_forward(String.trim(line))],
+        do: {serial, local, remote}
+  end
+
+  defp split_forward(line) do
+    [first | rest] = String.split(line, " ")
+
+    case Enum.split_while(rest, &(not host_port_field?(&1))) do
+      {serial_rest, [local | remote]} when remote != [] ->
+        {Enum.join([first | serial_rest], " "), local, Enum.join(remote, " ")}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp host_port_field?("tcp:" <> port), do: match?({_, ""}, Integer.parse(port))
+  defp host_port_field?(_), do: false
 
   @doc """
   The `{name, port}` pairs registered in the Mac's EPMD, which every Android
@@ -260,13 +291,10 @@ defmodule MobDev.Tunnel do
   # The serial `adb forward --list` output forwards host tcp:`port` to, or nil.
   @spec forward_owner(String.t(), pos_integer()) :: String.t() | nil
   def forward_owner(forward_list, port) do
-    forward_list
-    |> String.split("\n", trim: true)
-    |> Enum.find_value(fn line ->
-      case String.split(line) do
-        [owner, "tcp:" <> host_port | _] -> if host_port == to_string(port), do: owner
-        _ -> nil
-      end
+    host = "tcp:#{port}"
+
+    Enum.find_value(forwards(forward_list), fn {owner, local, _remote} ->
+      if local == host, do: owner
     end)
   end
 

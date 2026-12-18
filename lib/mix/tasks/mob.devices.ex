@@ -19,8 +19,9 @@ defmodule Mix.Tasks.Mob.Devices do
   ## Under the hood
 
       # Android
-      adb devices -l
-      # → parses serial numbers, device/emulator state, and manufacturer/model
+      adb devices
+      # → parses serial numbers and device/emulator state
+      adb -s <serial> shell getprop ro.product.model   (and version, ABI, SDK level)
 
       # iOS (macOS only)
       xcrun simctl list devices booted --json
@@ -42,41 +43,58 @@ defmodule Mix.Tasks.Mob.Devices do
     IO.puts("")
     print_section("iOS", ios)
 
-    all = device_list(android) ++ device_list(ios)
-
-    if all != [] do
-      IO.puts("")
-      IO.puts("Pass the ID to --device to target a specific device:")
-      IO.puts("  mix mob.deploy --device #{Device.display_id(hd(all))}")
-
-      print_bench_hints(all)
-    end
+    Enum.each(target_hints(device_list(android) ++ device_list(ios)), &IO.puts/1)
 
     IO.puts("")
   end
 
-  defp print_bench_hints(all) do
+  @doc false
+  # The lines telling how to target one of `devices` (the Android ones first),
+  # with each ID as a shell takes it (`Device.cli_id/1`). Pure.
+  @spec target_hints([Device.t()]) :: [String.t()]
+  def target_hints([]), do: []
+
+  def target_hints([first | _] = devices) do
+    [
+      "",
+      "Pass the ID to --device to target a specific device:",
+      "  mix mob.deploy --device #{Device.cli_id(Device.display_id(first))}"
+    ] ++ bench_hints(devices)
+  end
+
+  defp bench_hints(devices) do
     physical_ios_with_ip =
-      Enum.find(all, fn d ->
+      Enum.find(devices, fn d ->
         d.platform == :ios and d.type == :physical and d.host_ip
       end)
 
     physical_android =
-      Enum.find(all, fn d -> d.platform == :android and d.type == :physical end)
+      Enum.find(devices, fn d -> d.platform == :android and d.type == :physical end)
 
-    if physical_ios_with_ip do
-      IO.puts("")
-      IO.puts("For an iOS battery bench, use --wifi-ip with the device IP:")
+    ios =
+      if physical_ios_with_ip do
+        [
+          "",
+          "For an iOS battery bench, use --wifi-ip with the device IP:",
+          "  mix mob.battery_bench_ios --no-build --wifi-ip #{physical_ios_with_ip.host_ip}"
+        ]
+      else
+        []
+      end
 
-      IO.puts("  mix mob.battery_bench_ios --no-build --wifi-ip #{physical_ios_with_ip.host_ip}")
-    end
+    android =
+      if physical_android do
+        [
+          "",
+          "For an Android battery bench, target the device by serial:",
+          "  mix mob.battery_bench_android --no-build --device " <>
+            Device.cli_id(physical_android.serial)
+        ]
+      else
+        []
+      end
 
-    if physical_android do
-      IO.puts("")
-      IO.puts("For an Android battery bench, target the device by serial:")
-
-      IO.puts("  mix mob.battery_bench_android --no-build --device #{physical_android.serial}")
-    end
+    ios ++ android
   end
 
   # ── Device discovery (returns tagged list or a reason atom) ──────────────────

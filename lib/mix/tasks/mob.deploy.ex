@@ -267,10 +267,7 @@ defmodule Mix.Tasks.Mob.Deploy do
     # positional arguments, so tolerating them is the same silent-ignore the
     # strict parsing above was added to end.
     unless argv == [] do
-      Mix.raise(
-        "mix mob.deploy takes no positional arguments, got: #{Enum.join(argv, ", ")}\n\n" <>
-          "Did you mean `--device #{hd(argv)}`?"
-      )
+      Mix.raise(positional_arguments_message(argv))
     end
 
     # Under --json, stdout must carry ONE document and nothing else. Every
@@ -561,6 +558,15 @@ defmodule Mix.Tasks.Mob.Deploy do
     do: Keyword.get(@switches, String.to_atom(String.replace(name, "-", "_"))) == :string
 
   defp string_switch?(_), do: false
+
+  @doc false
+  # The refusal of a positional argument, with the `--device` it was most
+  # likely meant for, quoted for a shell (`Device.cli_id/1`). Pure.
+  @spec positional_arguments_message([String.t(), ...]) :: String.t()
+  def positional_arguments_message([first | _] = argv) do
+    "mix mob.deploy takes no positional arguments, got: #{Enum.join(argv, ", ")}\n\n" <>
+      "Did you mean `--device #{Device.cli_id(first)}`?"
+  end
 
   @doc """
   The error for options the task does not accept.

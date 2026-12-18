@@ -1482,63 +1482,9 @@ defmodule Mix.Tasks.Mob.Doctor do
         []
 
       _ ->
-        case System.cmd("adb", ["devices", "-l"], stderr_to_stdout: true) do
+        case System.cmd("adb", ["devices"], stderr_to_stdout: true) do
           {out, 0} ->
-            lines = out |> String.split("\n") |> Enum.drop(1) |> Enum.reject(&(&1 == ""))
-
-            authorized = Enum.filter(lines, &(&1 =~ Regex.compile!("[\\t,\\s]device\\s")))
-            unauthorized = Enum.filter(lines, &(&1 =~ "\tunauthorized"))
-            offline = Enum.filter(lines, &(&1 =~ "\toffline"))
-
-            results = []
-
-            results =
-              results ++
-                if authorized == [] do
-                  [
-                    {:warn, "Android devices", "none authorized",
-                     "Connect a device via USB (enable USB Debugging) or start an emulator.\n" <>
-                       "      See: https://developer.android.com/studio/debug/dev-options"}
-                  ]
-                else
-                  names =
-                    Enum.map_join(authorized, ", ", fn line ->
-                      serial = line |> String.split() |> hd()
-
-                      model =
-                        case Regex.run(Regex.compile!("model:(\\S+)"), line) do
-                          [_, m] -> String.replace(m, "_", " ")
-                          nil -> serial
-                        end
-
-                      "#{model} (#{serial})"
-                    end)
-
-                  [{:ok, "Android devices", names, nil}]
-                end
-
-            results =
-              results ++
-                Enum.map(unauthorized, fn line ->
-                  serial = line |> String.split() |> hd()
-
-                  {:warn, "Android device #{serial}",
-                   "unauthorized — USB debugging prompt not accepted",
-                   "On the device: check for an 'Allow USB debugging?' dialog and tap Allow.\n" <>
-                     "      If it doesn't appear, disconnect and reconnect the USB cable."}
-                end)
-
-            results =
-              results ++
-                Enum.map(offline, fn line ->
-                  serial = line |> String.split() |> hd()
-
-                  {:warn, "Android device #{serial}",
-                   "offline — adb can see the device but cannot communicate",
-                   "Try: adb disconnect && adb kill-server && adb devices"}
-                end)
-
-            results
+            __android_device_results__(out, adb_devices_long())
 
           {out, rc} ->
             [
@@ -1547,6 +1493,79 @@ defmodule Mix.Tasks.Mob.Doctor do
             ]
         end
     end
+  end
+
+  # `adb devices -l`, read for the model names only; "" when it fails.
+  defp adb_devices_long do
+    case System.cmd("adb", ["devices", "-l"], stderr_to_stdout: true) do
+      {out, 0} -> out
+      _ -> ""
+    end
+  end
+
+  @doc false
+  # The Android device rows of the report. The devices and their states come
+  # from `adb devices`, where a tab separates the serial from the state: the
+  # serial of a device connected over wireless debugging can contain a space
+  # (`adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp`), and `adb devices -l`
+  # pads the serial with spaces. That output (`devices_long`) is only searched
+  # for each device's `model:`, by its whole serial. Pure.
+  @spec __android_device_results__(String.t(), String.t()) ::
+          [{:ok | :warn, String.t(), String.t(), String.t() | nil}]
+  def __android_device_results__(devices, devices_long) do
+    states =
+      for line <- devices |> String.split("\n") |> Enum.drop(1),
+          [serial, state] <- [line |> String.trim_trailing() |> String.split("\t", parts: 2)],
+          do: {serial, state}
+
+    authorized = for {serial, "device"} <- states, do: serial
+    unauthorized = for {serial, "unauthorized"} <- states, do: serial
+    offline = for {serial, "offline"} <- states, do: serial
+
+    authorized_result =
+      if authorized == [] do
+        {:warn, "Android devices", "none authorized",
+         "Connect a device via USB (enable USB Debugging) or start an emulator.\n" <>
+           "      See: https://developer.android.com/studio/debug/dev-options"}
+      else
+        names =
+          Enum.map_join(authorized, ", ", fn serial ->
+            "#{android_model(devices_long, serial) || serial} (#{serial})"
+          end)
+
+        {:ok, "Android devices", names, nil}
+      end
+
+    unauthorized_results =
+      for serial <- unauthorized do
+        {:warn, "Android device #{serial}", "unauthorized — USB debugging prompt not accepted",
+         "On the device: check for an 'Allow USB debugging?' dialog and tap Allow.\n" <>
+           "      If it doesn't appear, disconnect and reconnect the USB cable."}
+      end
+
+    offline_results =
+      for serial <- offline do
+        {:warn, "Android device #{serial}",
+         "offline — adb can see the device but cannot communicate",
+         "Try: adb disconnect && adb kill-server && adb devices"}
+      end
+
+    [authorized_result | unauthorized_results] ++ offline_results
+  end
+
+  # The model `adb devices -l` lists for `serial` (underscores as spaces), or
+  # nil. The line must start with the whole serial followed by the `device`
+  # state, so `adb-X` does not take the model of `adb-X (2)…`.
+  defp android_model(devices_long, serial) do
+    line_re =
+      Regex.compile!("\\A" <> Regex.escape(serial) <> "\\s+device\\s.*\\bmodel:(\\S+)")
+
+    Enum.find_value(String.split(devices_long, "\n"), fn line ->
+      case Regex.run(line_re, line) do
+        [_, model] -> String.replace(model, "_", " ")
+        nil -> nil
+      end
+    end)
   end
 
   defp check_ios_simulators do
