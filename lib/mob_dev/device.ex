@@ -142,6 +142,34 @@ defmodule MobDev.Device do
   def display_id(%__MODULE__{platform: :ios, serial: serial}), do: serial
 
   @doc """
+  An ID as it is typed after `--device` or `adb -s` in a shell: in single
+  quotes unless it is made of letters, digits and `_ . : -` only, with an
+  embedded `'` written `'\\''`.
+
+  The serial of an Android device connected over wireless debugging is its
+  mDNS service instance name, which the device chooses: it can hold a space,
+  parentheses, or anything a shell would expand inside double quotes
+  (`$(...)`, backquotes, `$VAR`, `\\`). Inside single quotes a POSIX shell
+  expands nothing, so a command printed with this ID runs on that device and
+  nothing else when it is copied.
+
+      iex> MobDev.Device.cli_id("emulator-5554")
+      "emulator-5554"
+
+      iex> MobDev.Device.cli_id("adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp")
+      "'adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp'"
+
+      iex> MobDev.Device.cli_id("it's")
+      ~S('it'\\''s')
+  """
+  @spec cli_id(String.t()) :: String.t()
+  def cli_id(id) when is_binary(id) do
+    if Regex.match?(Regex.compile!("\\A[A-Za-z0-9_.:-]+\\z"), id),
+      do: id,
+      else: "'" <> String.replace(id, "'", "'\\''") <> "'"
+  end
+
+  @doc """
   True for devices that aren't a development emulator/simulator.
 
   Used as a safety predicate by destructive Mix tasks (`mix

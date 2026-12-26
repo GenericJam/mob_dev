@@ -13,7 +13,7 @@ defmodule MobDev.Discovery.Android do
   end
 
   defp do_list do
-    case run_adb(["devices", "-l"]) do
+    case run_adb(["devices"]) do
       {:ok, output} ->
         output
         |> parse_devices_output()
@@ -25,9 +25,13 @@ defmodule MobDev.Discovery.Android do
   end
 
   @doc """
-  Parses the raw output of `adb devices -l` into a list of `%Device{}`.
+  Parses the raw output of `adb devices` into a list of `%Device{}`.
   Does not perform enrichment (no adb calls for name/version).
   Exposed for testing.
+
+  Not the output of `adb devices -l`: that form pads the serial with spaces,
+  and the serial of a device connected over wireless debugging can itself
+  contain one (`adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp`).
   """
   @spec parse_devices_output(String.t()) :: [Device.t()]
   def parse_devices_output(output) do
@@ -40,16 +44,13 @@ defmodule MobDev.Discovery.Android do
     |> Enum.reject(&is_nil/1)
   end
 
-  # Parse lines like:
-  #   emulator-5554          device product:sdk_gphone64_arm64 ...
-  #   R5CW3089HVB            unauthorized
-  #   192.168.1.5:5555       device
+  # Parse lines like (a tab between the serial and the state):
+  #   emulator-5554<TAB>device
+  #   R5CW3089HVB<TAB>unauthorized
+  #   192.168.1.5:5555<TAB>device
+  #   adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp<TAB>device
   defp parse_device_line(line) do
-    # adb's output uses both spaces and tabs as field separators; split on
-    # the first whitespace run via a runtime-compiled regex. Compile-time
-    # `~r/\s+/` literals are unsafe on Elixir 1.19+ / OTP 28.0 because they
-    # rely on `:re.import/1`, which OTP 28.0 removed.
-    case String.split(line, Regex.compile!("\\s+"), parts: 2) do
+    case String.split(line, "\t", parts: 2) do
       [serial, rest] ->
         cond do
           String.contains?(rest, "unauthorized") ->

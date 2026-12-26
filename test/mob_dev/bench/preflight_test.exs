@@ -137,6 +137,31 @@ defmodule MobDev.Bench.PreflightTest do
     end
   end
 
+  describe "Android: adb_device_serials/1" do
+    test "keeps the devices in the `device` state" do
+      output =
+        "List of devices attached\n" <>
+          "ZY22CRLMWK\tdevice\n" <>
+          "emulator-5554\toffline\n" <>
+          "R5CW3089HVB\tunauthorized\n\n"
+
+      assert Preflight.adb_device_serials(output) == ["ZY22CRLMWK"]
+    end
+
+    test "keeps a wireless-debugging serial that contains a space" do
+      output =
+        "List of devices attached\n" <>
+          "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp\tdevice\n\n"
+
+      assert Preflight.adb_device_serials(output) ==
+               ["adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"]
+    end
+
+    test "no device → empty" do
+      assert Preflight.adb_device_serials("List of devices attached\n\n") == []
+    end
+  end
+
   describe "Android: check_app_installed/2" do
     test "missing bundle_id → error" do
       assert {:error, "bundle_id not configured"} =

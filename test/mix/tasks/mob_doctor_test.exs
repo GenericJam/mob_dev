@@ -397,6 +397,70 @@ defmodule Mix.Tasks.Mob.DoctorTest do
     end
   end
 
+  describe "__android_device_results__/2 (GenericJam/mob_dev#209)" do
+    @mdns "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"
+
+    @devices """
+    List of devices attached
+    emulator-5554\tdevice
+    R5CW3089HVB\tunauthorized
+    #{@mdns}\tdevice
+    192.168.1.5:5555\toffline
+
+    """
+
+    @devices_long """
+    List of devices attached
+    emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1
+    R5CW3089HVB            unauthorized usb:1-1 transport_id:2
+    #{@mdns} device product:r0sxx model:SM_S901B device:r0s transport_id:3
+    192.168.1.5:5555       offline transport_id:4
+
+    """
+
+    test "lists each authorized device by model and whole serial" do
+      assert [{:ok, "Android devices", names, nil} | _] =
+               Mix.Tasks.Mob.Doctor.__android_device_results__(@devices, @devices_long)
+
+      assert names == "sdk gphone64 x86 64 (emulator-5554), SM S901B (#{@mdns})"
+    end
+
+    test "warns about an unauthorized and an offline device, by whole serial" do
+      assert [
+               {:ok, "Android devices", _, nil},
+               {:warn, "Android device R5CW3089HVB",
+                "unauthorized — USB debugging prompt not accepted", _},
+               {:warn, "Android device 192.168.1.5:5555",
+                "offline — adb can see the device but cannot communicate", _}
+             ] = Mix.Tasks.Mob.Doctor.__android_device_results__(@devices, @devices_long)
+    end
+
+    test "an unauthorized wireless-debugging device keeps its whole serial" do
+      devices = "List of devices attached\n#{@mdns}\tunauthorized\n"
+
+      assert [
+               {:warn, "Android devices", "none authorized", _},
+               {:warn, "Android device " <> @mdns, "unauthorized" <> _, _}
+             ] = Mix.Tasks.Mob.Doctor.__android_device_results__(devices, "")
+    end
+
+    test "a device without a model in adb devices -l is named by its serial" do
+      devices = "List of devices attached\nadb-R5CW3089HVB-AbCdEf\tdevice\n"
+
+      # Only the `(2)` device, whose serial starts with this one, has a model.
+      assert [{:ok, "Android devices", "adb-R5CW3089HVB-AbCdEf (adb-R5CW3089HVB-AbCdEf)", nil}] =
+               Mix.Tasks.Mob.Doctor.__android_device_results__(devices, @devices_long)
+    end
+
+    test "no device is a warning" do
+      assert [{:warn, "Android devices", "none authorized", _}] =
+               Mix.Tasks.Mob.Doctor.__android_device_results__(
+                 "List of devices attached\n\n",
+                 ""
+               )
+    end
+  end
+
   describe "__otp_dir_check__/2 (MOB-553)" do
     @tag :tmp_dir
     test "an OTP cache not extracted from the pinned tarball warns", %{tmp_dir: tmp} do

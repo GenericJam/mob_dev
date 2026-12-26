@@ -204,6 +204,20 @@ defmodule MobDev.AdaptiveTest do
     end
   end
 
+  describe "recovery_hint/2" do
+    test "quotes a wireless-debugging serial for the shell (GenericJam/mob_dev#209)" do
+      serial = "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"
+
+      assert Adaptive.recovery_hint(serial, nil) =~ "`adb -s '#{serial}' shell wm size reset`"
+
+      assert Adaptive.recovery_hint(serial, {1080, 2400}) =~
+               "`adb -s '#{serial}' shell wm size 1080x2400`"
+
+      assert Adaptive.recovery_hint("emulator-5554", nil) =~
+               "`adb -s emulator-5554 shell wm size reset`"
+    end
+  end
+
   describe "parse_resolved_activity/1" do
     test "picks the component line" do
       output =

@@ -165,7 +165,9 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
     IO.puts("")
 
     unless adb_ok?(device) do
-      Mix.raise("Cannot reach device #{device}. Check: adb connect #{device}")
+      Mix.raise(
+        "Cannot reach device #{device}. Check: adb connect #{MobDev.Device.cli_id(device)}"
+      )
     end
 
     # ── Build ──────────────────────────────────────────────────────────────────
@@ -634,7 +636,10 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
 
     IO.puts("     Falling back to full uninstall+install. This will erase the")
     IO.puts("     OTP runtime in /data/data/#{pkg}/files/. After the bench finishes,")
-    IO.puts("     re-run `mix mob.deploy --native --device #{device}` to restore ERTS.")
+
+    IO.puts(
+      "     re-run `mix mob.deploy --native --device #{MobDev.Device.cli_id(device)}` to restore ERTS."
+    )
 
     adb(device, ~w[uninstall #{pkg}])
 
@@ -1039,7 +1044,7 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
       - Bad BEAM flags in mob.exs (try `mix mob.deploy --beam-flags ""`)
       - App crashed for an unrelated reason — check logcat:
 
-          adb -s #{device} logcat -d | grep -iE "MobBeam|MobNIF|FATAL|tombstone"
+          adb -s #{MobDev.Device.cli_id(device)} logcat -d | grep -iE "MobBeam|MobNIF|FATAL|tombstone"
 
     Re-run the bench after the app launches cleanly.
     """
@@ -1057,18 +1062,18 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
       - BEAM crashed in mob_start_beam — check logcat for SIGABRT in
         beam-main:
 
-          adb -s #{device} logcat -d | grep -iE "MobBeam|FATAL|SIGABRT|beam-main"
+          adb -s #{MobDev.Device.cli_id(device)} logcat -d | grep -iE "MobBeam|FATAL|SIGABRT|beam-main"
 
       - OTP runtime never deployed to this device. The app is installed
         but /data/data/<pkg>/files/otp/erts-*/bin/ is missing. Common when
         the device wasn't connected during a previous `mix mob.deploy
         --native`. Provision it now:
 
-          mix mob.deploy --native --device #{device}
+          mix mob.deploy --native --device #{MobDev.Device.cli_id(device)}
 
       - BEAMs stale on device. If OTP is present, push fresh BEAMs:
 
-          mix mob.deploy --android --device #{device}
+          mix mob.deploy --android --device #{MobDev.Device.cli_id(device)}
 
       - Bad BEAM flags in mob.exs (try `mix mob.deploy --beam-flags ""`)
       - adb tunnels not set up (the bench tries automatically; if your
@@ -1095,7 +1100,7 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
         _ ->
           formatted =
             Enum.map_join(others, "\n", fn {serial, pid} ->
-              "         adb -s #{serial} shell am force-stop #{pkg}   # pid #{pid}"
+              "         adb -s #{MobDev.Device.cli_id(serial)} shell am force-stop #{pkg}   # pid #{pid}"
             end)
 
           """
@@ -1120,11 +1125,11 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
 
          # Force EPMD to forget every node (kills any other Mob iEx sessions):
          pkill -9 epmd && epmd -daemon
-         adb -s #{device} reverse --remove-all && \\
-           adb -s #{device} reverse tcp:4369 tcp:4369
+         adb -s #{MobDev.Device.cli_id(device)} reverse --remove-all && \\
+           adb -s #{MobDev.Device.cli_id(device)} reverse tcp:4369 tcp:4369
 
        Logcat tells you whether the BEAM tried distribution this run:
-         adb -s #{device} logcat -d | grep -iE "Mob.Dist|step [0-9]"
+         adb -s #{MobDev.Device.cli_id(device)} logcat -d | grep -iE "Mob.Dist|step [0-9]"
     """
   end
 
@@ -1218,7 +1223,7 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
           #{String.trim(out)}
 
         Try manually:
-          adb -s #{serial} tcpip 5555
+          adb -s #{MobDev.Device.cli_id(serial)} tcpip 5555
           adb connect <PHONE-IP>:5555
         """)
     end
@@ -1240,7 +1245,7 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
             Mix.raise("""
             adb connect reported success but the device isn't responding.
             Check WiFi network and re-run with the WiFi-ADB serial:
-              mix mob.battery_bench_android --no-build --device #{new_device}
+              mix mob.battery_bench_android --no-build --device #{MobDev.Device.cli_id(new_device)}
             """)
           end
         else
@@ -1256,7 +1261,7 @@ defmodule Mix.Tasks.Mob.BatteryBenchAndroid do
           #{String.trim(out)}
 
         Try manually:
-          adb -s #{serial} tcpip 5555
+          adb -s #{MobDev.Device.cli_id(serial)} tcpip 5555
           adb connect #{new_device}
         """)
     end

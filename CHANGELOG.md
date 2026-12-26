@@ -1,3 +1,29 @@
+## [Unreleased]
+
+### Fixed
+
+- **An Android device whose adb serial contains a space is listed and usable.**
+  A device adb finds over wireless debugging (mDNS) is connected under its
+  service instance name, which gets a ` (2)` suffix when the name is already
+  taken: `adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp`. `mix mob.devices`
+  did not show it, and `--device` could not select it, because the serial was
+  cut at its first space. Device discovery now reads `adb devices` (a tab
+  between the serial and the state) instead of `adb devices -l`. The same cut
+  is fixed where `MobDev.Tunnel` reads `adb forward --list`, so the dist
+  forwards of such a device are seen (port assignment, stale-forward cleanup,
+  the "already forwards to another device" refusal). The serial is now what
+  precedes the host-side `tcp:<port>` field, so a `localabstract:` or
+  `localfilesystem:` remote that contains a space is not taken for part of
+  it. Fixed as well in the battery bench's Android preflight and in
+  `mix mob.doctor`, whose unauthorized and offline warnings never fired
+  because they looked for a tab in `adb devices -l` output. Every command
+  printed for copying with a device's serial in it (`mix mob.devices`
+  examples, deploy and connect recovery hints, `mix mob.smoke`,
+  `mix mob.adaptive`, the Android battery bench) now puts an ID that a shell
+  does not take as one word in single quotes (`MobDev.Device.cli_id/1`). The
+  device chooses its mDNS name, and inside single quotes a shell expands
+  nothing. (#209)
+
 ## [0.7.44] - 2026-12-17
 
 ### Added

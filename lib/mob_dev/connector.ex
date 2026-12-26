@@ -515,7 +515,7 @@ defmodule MobDev.Connector do
 
       registered_port == nil ->
         "node #{name} never registered in EPMD — distribution didn't start on the " <>
-          "device. Check `adb -s #{serial} logcat` for the dist boot step"
+          "device. Check `adb -s #{Device.cli_id(serial)} logcat` for the dist boot step"
 
       registered_port != port ->
         "node #{name} registered at port #{registered_port} but mob.connect uses " <>

@@ -345,7 +345,7 @@ defmodule MobDev.Smoke do
       if(conflict?,
         do: [
           "another UiAutomation client (mobile-mcp's DeviceServer) holds the device; " <>
-            "stop it with: adb -s #{serial} shell pkill -f mobilecli.DeviceServer"
+            "stop it with: adb -s #{Device.cli_id(serial)} shell pkill -f mobilecli.DeviceServer"
         ],
         else: []
       ) ++

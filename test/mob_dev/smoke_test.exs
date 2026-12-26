@@ -326,6 +326,19 @@ defmodule MobDev.SmokeTest do
              ]
     end
 
+    test "the pkill command quotes a wireless-debugging serial (GenericJam/mob_dev#209)" do
+      {:ok, %{failures: [failure]}} = Smoke.parse_report(@failing_report)
+
+      wireless = %Device{
+        platform: :android,
+        type: :physical,
+        serial: "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"
+      }
+
+      assert List.last(Smoke.failure_hints(failure, wireless)) =~
+               "adb -s 'adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp' shell pkill -f mobilecli.DeviceServer"
+    end
+
     test "other failures, and iOS, keep only agent-device's hint" do
       failure = %{message: "Element not found", cause: nil, hint: nil}
       assert Smoke.failure_hints(failure, @android) == []

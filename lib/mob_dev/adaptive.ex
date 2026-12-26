@@ -602,10 +602,12 @@ defmodule MobDev.Adaptive do
   @doc false
   @spec recovery_hint(String.t(), {pos_integer(), pos_integer()} | nil) :: String.t()
   def recovery_hint(serial, nil),
-    do: "the display may keep the override; run `adb -s #{serial} shell wm size reset`"
+    do:
+      "the display may keep the override; run `adb -s #{MobDev.Device.cli_id(serial)} shell wm size reset`"
 
   def recovery_hint(serial, {w, h}),
-    do: "the display may keep the override; run `adb -s #{serial} shell wm size #{w}x#{h}`"
+    do:
+      "the display may keep the override; run `adb -s #{MobDev.Device.cli_id(serial)} shell wm size #{w}x#{h}`"
 
   @doc false
   # `wm size` reports the override at once; the display follows, in either

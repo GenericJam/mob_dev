@@ -160,18 +160,7 @@ defmodule MobDev.Bench.Preflight do
         # Try `adb devices` to see if any device is reachable.
         case System.cmd("adb", ["devices"], stderr_to_stdout: true) do
           {out, 0} ->
-            devices =
-              out
-              |> String.split("\n")
-              |> Enum.drop(1)
-              |> Enum.flat_map(fn line ->
-                case String.split(line) do
-                  [s, "device" | _] -> [s]
-                  _ -> []
-                end
-              end)
-
-            case devices do
+            case adb_device_serials(out) do
               [] -> {:error, "no Android device detected (adb devices returned empty)"}
               [single] -> {:ok, "device connected: #{single}"}
               many -> {:ok, "#{length(many)} devices connected"}
@@ -194,6 +183,17 @@ defmodule MobDev.Bench.Preflight do
             {:error, "adb get-state failed: #{String.trim(out)}"}
         end
     end
+  end
+
+  @doc false
+  # The serials `adb devices` output lists in the `device` state. A tab
+  # separates the serial from the state; the serial of a device connected over
+  # wireless debugging can contain a space.
+  @spec adb_device_serials(String.t()) :: [String.t()]
+  def adb_device_serials(output) do
+    for line <- output |> String.split("\n") |> Enum.drop(1),
+        [serial, "device"] <- [line |> String.trim_trailing() |> String.split("\t")],
+        do: serial
   end
 
   # ── App-installed check (platform-dispatched) ─────────────────────────

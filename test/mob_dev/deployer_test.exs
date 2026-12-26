@@ -492,6 +492,20 @@ defmodule MobDev.DeployerTest do
     end
   end
 
+  describe "runtime recovery messages (GenericJam/mob_dev#209)" do
+    @serial "adb-R5CW3089HVB-AbCdEf (2)._adb-tls-connect._tcp"
+
+    test "the --native command quotes a wireless-debugging serial" do
+      command = "mix mob.deploy --native --device '#{@serial}'"
+
+      assert Deployer.run_as_unavailable_message(@serial, "com.example.demo", "run-as: x") =~
+               command
+
+      assert Deployer.erts_missing_message(@serial, "com.example.demo") =~ command
+      assert Deployer.bootfile_missing_message(@serial, "com.example.demo") =~ command
+    end
+  end
+
   describe "prune_other_versions_cmd/2" do
     # Runs the generated command with the host's sh against a fake OTP lib/,
     # which is what the device's shell does with it.

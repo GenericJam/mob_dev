@@ -422,7 +422,9 @@ defmodule MobDev.Deployer do
   # debug flag). Catching it here, before any push is attempted, turns a
   # "deploy reported success but nothing reached the device" silent no-op
   # into a real, actionable `{:error, _}`.
-  defp run_as_unavailable_message(serial, pkg, out) do
+  @doc false
+  @spec run_as_unavailable_message(String.t(), String.t(), String.t()) :: String.t()
+  def run_as_unavailable_message(serial, pkg, out) do
     """
     `run-as` is not usable for #{pkg} on #{serial}:
 
@@ -432,14 +434,16 @@ defmodule MobDev.Deployer do
     via `run-as`, which Android only allows for a debuggable build. Fix by
     rebuilding as a debug variant and reinstalling once:
 
-      mix mob.deploy --native --device #{serial}
+      mix mob.deploy --native --device #{Device.cli_id(serial)}
 
     Subsequent `mix mob.deploy` runs (without --native) will work normally
     once the installed build is debuggable.
     """
   end
 
-  defp erts_missing_message(serial, pkg) do
+  @doc false
+  @spec erts_missing_message(String.t(), String.t()) :: String.t()
+  def erts_missing_message(serial, pkg) do
     """
     OTP runtime missing on device #{serial}.
 
@@ -450,7 +454,7 @@ defmodule MobDev.Deployer do
     This usually means the device wasn't connected during a previous
     `mix mob.deploy --native`. Provision it now:
 
-      mix mob.deploy --native --device #{serial}
+      mix mob.deploy --native --device #{Device.cli_id(serial)}
 
     That rebuilds the APK and pushes the right OTP for this device's ABI.
     Subsequent `mix mob.deploy` runs (without --native) will work normally.
@@ -464,7 +468,9 @@ defmodule MobDev.Deployer do
   # bug the reporter hit was a green deploy that yielded an app
   # crash-dumping at boot with "cannot get bootfile" because
   # `otp/releases/*/start_clean.boot` was absent.
-  defp bootfile_missing_message(serial, pkg) do
+  @doc false
+  @spec bootfile_missing_message(String.t(), String.t()) :: String.t()
+  def bootfile_missing_message(serial, pkg) do
     """
     OTP release missing on device #{serial}.
 
@@ -478,7 +484,7 @@ defmodule MobDev.Deployer do
     a previous `--native` pushed ERTS but was interrupted before writing
     the release tree. Provision the release now:
 
-      mix mob.deploy --native --device #{serial}
+      mix mob.deploy --native --device #{Device.cli_id(serial)}
 
     Subsequent `mix mob.deploy` runs (without --native) will work normally.
     """
