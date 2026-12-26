@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.7.45] - 2026-12-25
 
 ### Fixed
 
@@ -22,7 +22,7 @@
   `mix mob.adaptive`, the Android battery bench) now puts an ID that a shell
   does not take as one word in single quotes (`MobDev.Device.cli_id/1`). The
   device chooses its mDNS name, and inside single quotes a shell expands
-  nothing. (#209)
+  nothing. (#209, #210, @jeanparpaillon)
 
 ## [0.7.44] - 2026-12-17
 
