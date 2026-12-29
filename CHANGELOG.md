@@ -1,3 +1,19 @@
+## [0.7.46] - 2026-12-29
+
+### Fixed
+
+- **`mix mob.deploy` pushes code to a fresh install on a physical iPhone
+  with Xcode 27.3.** Before the push, mob_dev lists the app's
+  `Documents/otp/<app>.versions/` folder, which a fresh install doesn't have
+  yet. devicectl 699 (Xcode 27.3) reports that missing folder as
+  `com.apple.dt.CoreDeviceError` 7001 instead of the `CoreDevice.ActionError`
+  3 that earlier versions returned, and mob_dev took it for a failure: the
+  install worked, but the push failed with "devicectl could not list the
+  app's files" whenever that folder was still missing (the app creates it
+  when it first starts). A 7001 whose underlying error is "no such file" now
+  counts as a missing folder; a 7001 for any other reason is still reported.
+  (MOB-637, #215)
+
 ## [0.7.45] - 2026-12-25
 
 ### Fixed
