@@ -7,7 +7,7 @@ crypto NIF (`crypto.a`) which gets bundled in the tarball at
 `erts-VSN/lib/crypto.a` alongside `erts-VSN/lib/libcrypto.a`.
 
 See [`crypto_plan.md`](../../../../mob/crypto_plan.md) for the design,
-[`build_release.md`](../../build_release.md) §3b for where these slot
+[`build_release.md`](../../../build_release.md) §3b for where these slot
 into the OTP cross-compile flow, and `mob/common_fixes.md` for the
 gotchas (BSD `ar`'s empty-archive trap, Android `RTLD_LOCAL`).
 
