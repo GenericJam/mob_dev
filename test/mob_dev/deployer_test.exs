@@ -227,6 +227,33 @@ defmodule MobDev.DeployerTest do
       assert {:error, _} = Deployer.parse_ios_versions_listing("ERROR: not json")
     end
 
+    # Captured from devicectl 699.4 (Xcode 27.3) against an iPhone on iOS 27,
+    # listing <app>.versions/ on a fresh install (MOB-637).
+    test "devicectl 699's CoreDeviceError 7001 over 'no such file' is absent" do
+      missing = ~s({"error": {"code": 7001, "domain": "com.apple.dt.CoreDeviceError",
+        "userInfo": {
+          "NSLocalizedDescription": {"string": "The system failed to get a list of files on the remote device."},
+          "NSFilePath": {"string": "Documents/otp/lnpfix.versions"},
+          "NSUnderlyingError": {"error": {"code": 260, "domain": "NSCocoaErrorDomain",
+            "userInfo": {"NSUnderlyingError": {"error": {"code": 2, "domain": "NSPOSIXErrorDomain"}}}}}}},
+        "info": {"outcome": "failed"}})
+
+      assert :absent = Deployer.parse_ios_versions_listing(missing)
+
+      # 7001 for any other underlying reason is still an error.
+      denied = ~s({"error": {"code": 7001, "domain": "com.apple.dt.CoreDeviceError",
+        "userInfo": {
+          "NSLocalizedDescription": {"string": "The system failed to get a list of files on the remote device."},
+          "NSUnderlyingError": {"error": {"code": 257, "domain": "NSCocoaErrorDomain"}}}},
+        "info": {"outcome": "failed"}})
+
+      assert {:error, message} = Deployer.parse_ios_versions_listing(denied)
+      assert message =~ "failed to get a list of files"
+
+      bare = ~s({"error": {"code": 7001, "domain": "com.apple.dt.CoreDeviceError"}})
+      assert {:error, _} = Deployer.parse_ios_versions_listing(bare)
+    end
+
     test "verification reads back the bootstrap from the directory just written" do
       assert Deployer.ios_code_verify_args(
                "device-id",
