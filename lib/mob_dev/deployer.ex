@@ -1288,6 +1288,11 @@ defmodule MobDev.Deployer do
   # `:absent` when devicectl can't list it, which is how it reports both a
   # missing directory and an app that isn't installed (the copy that follows
   # tells the two apart); `{:error, reason}` for anything else.
+  #
+  # devicectl 642 reports a missing directory as CoreDevice.ActionError 3.
+  # devicectl 699 (Xcode 27.3) reports it as com.apple.dt.CoreDeviceError 7001
+  # with "no such file" underneath (NSCocoaErrorDomain 260, NSPOSIXErrorDomain
+  # 2); a 7001 for any other reason stays an error (MOB-637).
   @spec parse_ios_versions_listing(String.t()) ::
           {:ok, [String.t()]} | :absent | {:error, String.t()}
   def parse_ios_versions_listing(json) do
@@ -1298,6 +1303,11 @@ defmodule MobDev.Deployer do
       {:ok, %{"error" => %{"domain" => "CoreDevice.ActionError", "code" => 3}}} ->
         :absent
 
+      {:ok, %{"error" => %{"domain" => "com.apple.dt.CoreDeviceError", "code" => 7001} = error}} ->
+        if no_such_file?(error),
+          do: :absent,
+          else: {:error, "devicectl could not list the app's files: #{devicectl_error(error)}"}
+
       {:ok, %{"error" => error}} ->
         {:error, "devicectl could not list the app's files: #{devicectl_error(error)}"}
 
@@ -1305,6 +1315,15 @@ defmodule MobDev.Deployer do
         {:error, "devicectl's file listing was not the JSON expected"}
     end
   end
+
+  # Whether the error's chain of underlying errors says "no such file".
+  defp no_such_file?(%{"domain" => "NSCocoaErrorDomain", "code" => 260}), do: true
+  defp no_such_file?(%{"domain" => "NSPOSIXErrorDomain", "code" => 2}), do: true
+
+  defp no_such_file?(%{"userInfo" => %{"NSUnderlyingError" => %{"error" => underlying}}}),
+    do: no_such_file?(underlying)
+
+  defp no_such_file?(_), do: false
 
   defp devicectl_error(%{"userInfo" => %{"NSLocalizedDescription" => %{"string" => s}}}), do: s
   defp devicectl_error(%{"domain" => d, "code" => c}), do: "#{d} error #{c}"
