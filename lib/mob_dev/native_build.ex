@@ -6370,7 +6370,9 @@ defmodule MobDev.NativeBuild do
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             suffix?.let { prefs.putString(NODE_SUFFIX, it) }
             port?.let { prefs.putInt(DIST_PORT, it) }
-            prefs.commit()
+            // apply(): the boot thread's read below sees the in-memory value at
+            // once; the disk write stays off the activity's thread.
+            prefs.apply()
         }
 
         // Before the BEAM starts: it reads them with getenv, and bionic's setenv
