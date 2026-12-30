@@ -96,6 +96,8 @@ defmodule Mix.Tasks.Mob.Emulators do
 
   @actions [:create, :presets, :start, :stop, :list]
 
+  @boolean_names for {name, :boolean} <- @switches, do: Atom.to_string(name)
+
   # The options each action reads; anything else given with it is an error.
   @action_options %{
     list: [:list, :android, :ios],
@@ -113,10 +115,12 @@ defmodule Mix.Tasks.Mob.Emulators do
   def parse_args(args) do
     case OptionParser.parse(args, strict: @switches) do
       {opts, [], []} ->
-        if opts[:api] && not Regex.match?(Regex.compile!("^\\d+(\\.\\d+)?$"), opts[:api]) do
+        # \A and \z, not ^ and $: `$` also matches before a trailing newline,
+        # which let `--api "36\n"` through (MOB-639).
+        if opts[:api] && not Regex.match?(Regex.compile!("\\A\\d+(\\.\\d+)?\\z"), opts[:api]) do
           {:error, "Invalid option(s): --api #{opts[:api]} (an API level like 36 or 37.0)"}
         else
-          select_action(opts)
+          select_action(opts, args)
         end
 
       {_opts, [], invalid} ->
@@ -127,10 +131,19 @@ defmodule Mix.Tasks.Mob.Emulators do
     end
   end
 
-  # OptionParser turns `--no-stop` into `stop: false`; an action is picked by
-  # the key alone, so `--no-stop --all` would stop everything.
-  defp select_action(opts) do
-    negated = for {key, false} <- opts, do: "--no-#{key}"
+  # OptionParser turns `--no-stop` and `--stop=false` into `stop: false`; an
+  # action is picked by the key alone, so `--no-stop --all` would stop
+  # everything. A later `--stop` overwrites that `false`, so a negation is
+  # read from argv instead (MOB-639), and reported as typed. Every `false`
+  # comes from such a token: a token starting with `--` is never taken as a
+  # switch's value, and none counts after `--`.
+  defp select_action(opts, args) do
+    negated =
+      for arg <- Enum.take_while(args, &(&1 != "--")),
+          name = negated_name(arg),
+          name in @boolean_names,
+          uniq: true,
+          do: arg
 
     with [] <- negated,
          {:ok, action} <- single_action(opts),
@@ -142,6 +155,17 @@ defmodule Mix.Tasks.Mob.Emulators do
       {:error, _} = error -> error
     end
   end
+
+  defp negated_name("--no-" <> name), do: name
+
+  defp negated_name("--" <> switch) do
+    case String.split(switch, "=", parts: 2) do
+      [name, "false"] -> name
+      _ -> nil
+    end
+  end
+
+  defp negated_name(_arg), do: nil
 
   defp single_action(opts) do
     case Enum.filter(@actions, &Keyword.has_key?(opts, &1)) do

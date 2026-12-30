@@ -50,7 +50,9 @@ defmodule MobDev.Config do
   @doc """
   Default reverse-DNS prefix when no platform manifest is available.
   Honors `MOB_BUNDLE_PREFIX` so users with a corporate prefix can set
-  it once. Mirrors `MobNew.ProjectGenerator.bundle_prefix/0` so the
+  it once. A whitespace-only value counts as unset. Mirrors
+  `MobNew.ProjectGenerator.bundle_prefix/0` (except that whitespace-only
+  case, which mob_new still trims to an empty prefix: MOB-640) so the
   generator's default and the runtime fallback agree.
 
   Also used by `mix mob.uninstall --all-apps` to compute the prefix
@@ -58,10 +60,12 @@ defmodule MobDev.Config do
   """
   @spec bundle_prefix() :: String.t()
   def bundle_prefix do
-    case System.get_env("MOB_BUNDLE_PREFIX") do
-      nil -> "com.example"
+    # Trimmed before the empty check: a whitespace-only value is unset too,
+    # not an empty prefix, which `mix mob.uninstall --all-apps` would match
+    # against every app on the device (MOB-639).
+    case "MOB_BUNDLE_PREFIX" |> System.get_env("") |> String.trim() do
       "" -> "com.example"
-      raw -> String.trim(raw)
+      prefix -> prefix
     end
   end
 

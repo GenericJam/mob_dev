@@ -52,6 +52,26 @@
   to build and install anyway. To deploy to one regardless, set
   `MOB_FORCE_DEPLOY=1`.
 
+### Fixed
+
+- **A whitespace-only `MOB_BUNDLE_PREFIX` counts as unset (MOB-639).** It was
+  trimmed to an empty prefix: the default bundle id became `.<app>`, and
+  `mix mob.uninstall --all-apps` matched every app on the device, not only
+  `com.example.*` ones. It now falls back to `com.example`, as an empty value
+  did. `mix mob.adopt` reads the same prefix.
+- **`mix mob.emulators` rejects a negated switch followed by the switch
+  itself (MOB-639).** `--no-stop --stop --all` (or `--stop=false --stop
+  --all`) stopped everything, because the later `--stop` overwrote the
+  negation. It is an error, like every other negated switch.
+- **`mix mob.adaptive rotate` takes the angle exactly as written (MOB-639).**
+  `090`, `+90` and `-0` were read as numbers and accepted; now only `0`,
+  `90`, `180`, `270` and `auto` are.
+- **`mix mob.emulators --api` rejects a value with a trailing newline
+  (MOB-639).** `--api "36\n"` passed the check and reached `avdmanager`.
+- **`mix mob.adaptive resize WIDTHdp` with a width too large for a float is a
+  size, not an `ArithmeticError`** (MOB-639). The dp-to-pixel conversion is
+  integer arithmetic now; every realistic width converts as before.
+
 ## [0.7.46] - 2026-12-29
 
 ### Fixed

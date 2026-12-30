@@ -124,6 +124,9 @@ defmodule MobDev.MixProject do
       # Lets us test "given inputs, clang is invoked with these args"
       # without actually running clang.
       {:mox, "~> 1.2", only: :test},
+      # Property tests (`use ExUnitProperties`) for pure code with a statable
+      # invariant (MOB-639; AGENTS.md "Property tests").
+      {:stream_data, "~> 1.4", only: :test},
       # exqlite's source, never compiled or loaded: MobDev.ExqliteTest reads
       # its Makefile to pin MobDev.Exqlite's SQLite defines (MOB-487). Its
       # children still resolve, which adds db_connection to the test build.

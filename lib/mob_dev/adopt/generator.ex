@@ -97,13 +97,7 @@ defmodule MobDev.Adopt.Generator do
   # "com.mob" — Apple and Google enforce reverse-DNS ownership at App Store
   # / Play Store submission.
   @spec bundle_prefix() :: String.t()
-  def bundle_prefix do
-    case System.get_env("MOB_BUNDLE_PREFIX") do
-      nil -> "com.example"
-      "" -> "com.example"
-      raw -> String.trim(raw)
-    end
-  end
+  def bundle_prefix, do: MobDev.Config.bundle_prefix()
 
   @doc """
   Returns the EEx template assigns map for `app_name`.

@@ -633,8 +633,10 @@ defmodule MobDev.Adaptive do
         [_, w, h] = match
         positive({to_int(w), to_int(h)}, spec)
 
+      # Integer rounding (half up), not round/1 of a float: a width too large
+      # for a float raised ArithmeticError instead of an error (MOB-639).
       match = Regex.run(Regex.compile!("^(\\d+)dp$"), spec) ->
-        positive({round(to_int(Enum.at(match, 1)) * dpi / 160), h}, spec)
+        positive({div(to_int(Enum.at(match, 1)) * dpi + 80, 160), h}, spec)
 
       match = Regex.run(Regex.compile!("^(\\d+)$"), spec) ->
         positive({to_int(Enum.at(match, 1)), h}, spec)
