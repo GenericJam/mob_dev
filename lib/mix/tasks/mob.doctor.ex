@@ -766,6 +766,7 @@ defmodule Mix.Tasks.Mob.Doctor do
         check_startup_status_hooks(),
         check_gpu_view_surface(),
         check_app_lifecycle_hooks(),
+        check_runtime_start(),
         check_kotlin_gradle_plugin()
       ])
     else
@@ -852,6 +853,26 @@ defmodule Mix.Tasks.Mob.Doctor do
         [
           {:warn, "Android app lifecycle hooks (#{Enum.join(files, ", ")})",
            MobDev.AppLifecycleHooks.problem(), MobDev.AppLifecycleHooks.fix()}
+        ]
+    end
+  end
+
+  # ── Android runtime start (mob 0.9.49, MOB-638) ───────────────────────────
+  #
+  # An activity generated before mob_new 0.6.36 starts the BEAM itself rather
+  # than through io.mob.plugin.MobRuntime. Checked against the mob checkout the
+  # build uses, like the lifecycle hooks above.
+  defp check_runtime_start do
+    mob_dir = if File.exists?("mob.exs"), do: MobDev.NativeBuild.__load_config__()[:mob_dir]
+
+    case MobDev.RuntimeStart.check(File.cwd!(), mob_dir && Path.expand(mob_dir)) do
+      :ok ->
+        []
+
+      {:missing, files} ->
+        [
+          {:warn, "Android runtime start (#{Enum.join(files, ", ")})",
+           MobDev.RuntimeStart.problem(), MobDev.RuntimeStart.fix()}
         ]
     end
   end

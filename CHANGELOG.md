@@ -1,3 +1,41 @@
+## [Unreleased]
+
+### Added
+
+- **`io.mob.plugin.MobRuntime`, the Android runtime's start (MOB-638,
+  GenericJam/mob#315).** Generated into every app next to
+  `MobPluginBootstrap`, for mob 0.9.49+. `ensureStarted(context)` loads the
+  app's native library, registers the activated plugins' bridges and starts
+  the BEAM once per process on its own thread with the application context,
+  from MainActivity or from a plugin class Android instantiates in a process
+  that has no activity (a `mob_wake` WorkManager job after Android reclaimed
+  the app's process, which died with `UnsatisfiedLinkError` before).
+  `attachActivity(activity)` attaches an activity; `awaitReady(timeoutMs)`
+  waits until the app's `on_start/0` has returned. The setup MainActivity and
+  MobBridge used to do before the BEAM starts (the OTP runtime and embedded
+  Python extraction, `MOB_NODE_SUFFIX` / `MOB_DIST_PORT` from
+  `mix mob.deploy`'s launch extras) runs here, on the BEAM's thread; the
+  launch extras are kept so a start without an activity names its node the
+  same way. mob_new 0.6.36's MainActivity uses it; a plugin's background
+  entry point calls it itself (mob's plugins guide, "Android entry points
+  that can start the app's process").
+
+### Changed
+
+- **`MobPluginBootstrap` registers the bridges once per process (MOB-638).**
+  The new `registerProcess()` runs the `ui_components` registrations and each
+  bridge's `register()` once, with no activity; `registerAll(activity)` runs
+  it if nothing has, then hands the activity to `MobActivityAware` bridges on
+  every activity create. Before, every activity create ran `register()`
+  again. An activity generated before MOB-638 calls `registerAll(this)` as
+  before.
+- **`mix mob.deploy --native` and `mix mob.doctor` warn about an activity
+  that starts the BEAM itself** (generated before mob_new 0.6.36), when the
+  app builds against mob 0.9.49+. It still runs, and a plugin's background
+  start works in it, but an activity opened during that start repeats the
+  runtime's setup while the BEAM starts. The warning lists the edits;
+  `MobDev.RuntimeStart` is the check.
+
 ## [0.7.46] - 2026-12-29
 
 ### Fixed
