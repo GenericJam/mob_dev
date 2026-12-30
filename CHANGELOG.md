@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.7.47] - 2026-12-30
+
 ### Added
 
 - **`io.mob.plugin.MobRuntime`, the Android runtime's start (MOB-638,
@@ -39,6 +41,11 @@
 
 ### Changed
 
+- **Requires mob 0.9.49 or later** (was 0.9.27). The generated
+  `io.mob.plugin.MobRuntime` and the LiveView entry point `mix mob.adopt`
+  writes (which now calls `Mob.App.mark_ready/0`) use APIs new in mob
+  0.9.49, so an app on an older mob would fail at start. Hex resolves an
+  app's mob to 0.9.49+ alongside this mob_dev.
 - **`MobPluginBootstrap` registers the bridges once per process (MOB-638).**
   The new `registerProcess()` runs the `ui_components` registrations and each
   bridge's `register()` once, with no activity; `registerAll(activity)` runs
