@@ -39,13 +39,18 @@
   (MOB-596).** Raised `@min_elixir` in `mix mob.doctor` from `1.18.0` to
   `1.19.0` and the `mix mob.new_plugin` scaffold's `mix.exs` `elixir:`
   requirement from `~> 1.17` to `~> 1.19`, matching `mob` and `mob_dev`.
-- **`MobDev.SupportMatrix` enforces the iOS 17.0 floor on every deploy
-  (MOB-592).** Raised the iOS minimum in `MobDev.SupportMatrix` from iOS 13
-  to iOS 17 (matching the `arm64-apple-ios17.0` builds), populated
-  `Device.sdk_level` from `Discovery.IOS` for simulators (`simctl`) and
-  USB-connected physical iOS devices (`ideviceinfo`), and removed the
-  `features == []` guard in `mix mob.deploy` so the pre-build compatibility
-  check runs for vanilla projects too, not only when `:pythonx` is enabled.
+- **`mix mob.deploy` refuses a device below the Mob floor before building,
+  in every project (MOB-592).** Before, it checked devices only in projects
+  that use Pythonx, and never checked an iOS version. Now, before any build,
+  it stops with the reason when a selected device is an Android device below
+  API level 28 (Android 9, the template's `minSdk`), an Android device or
+  emulator whose ABI isn't arm64-v8a, x86_64 or armeabi-v7a (such as a
+  32-bit x86 emulator), or an iOS simulator or USB-connected iPhone below
+  iOS 17 (every iOS build targets 17.0). iPhones found only over the network
+  aren't checked: their iOS version isn't known.
+  **Upgrading:** such a device never could run a Mob app, but the deploy used
+  to build and install anyway. To deploy to one regardless, set
+  `MOB_FORCE_DEPLOY=1`.
 
 ## [0.7.46] - 2026-12-29
 

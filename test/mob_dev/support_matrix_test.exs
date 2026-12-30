@@ -128,8 +128,10 @@ defmodule MobDev.SupportMatrixTest do
         sdk_level: 26
       }
 
-      assert {:error, issues} = SupportMatrix.check_device(device, [])
-      assert Enum.any?(issues, fn %{reason: r} -> r =~ "SDK" end)
+      assert {:error, [%{feature: :base, reason: reason}]} =
+               SupportMatrix.check_device(device, [])
+
+      assert reason =~ "Android API level >= 28"
     end
 
     test "passes an iOS arm64 device on the base requirement" do
@@ -155,11 +157,30 @@ defmodule MobDev.SupportMatrixTest do
 
       assert {:error, [issue]} = SupportMatrix.check_device(device, [])
       assert issue.feature == :base
-      assert issue.reason =~ ">= 17"
-      assert issue.reason =~ "16"
+      assert issue.reason =~ "requires iOS >= 17; this device runs iOS 16."
 
-      assert {:error, issues} = SupportMatrix.check_device(device, [:pythonx])
-      assert Enum.any?(issues, &(&1.feature == :base))
+      # Pythonx's iOS floor is the base one: one refusal, not two.
+      assert {:error, [%{feature: :base}]} = SupportMatrix.check_device(device, [:pythonx])
+    end
+
+    test "an old 32-bit Android phone gets the base API refusal and Pythonx's ABI one" do
+      device = %Device{platform: :android, serial: "old", abi: "armeabi-v7a", sdk_level: 26}
+
+      assert {:error, [base, pythonx]} = SupportMatrix.check_device(device, [:pythonx])
+      assert base.feature == :base
+      assert base.reason =~ "requires Android API level >= 28; this device is at API 26."
+      refute base.reason =~ "32-bit"
+      assert pythonx.feature == :pythonx
+      assert pythonx.reason =~ "requires Android arm64-v8a or x86_64; this device is armeabi-v7a."
+    end
+
+    test "an ABI outside the base list is refused once, as :base" do
+      device = %Device{platform: :android, serial: "x86-emu", abi: "x86", sdk_level: 30}
+
+      assert {:error, [%{feature: :base} = issue]} =
+               SupportMatrix.check_device(device, [:pythonx])
+
+      assert issue.reason =~ "requires Android arm64-v8a or x86_64 or armeabi-v7a"
     end
 
     test "missing abi/sdk on a device skips the check (don't false-positive)" do

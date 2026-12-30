@@ -88,15 +88,15 @@ defmodule MobDev.SupportMatrix do
   #     fall through PythonPaths.detect → `:desktop`, then crash on
   #     `Pythonx.Uv.fetch` because uv has no
   #     `arm-unknown-linux-androideabi` build either.
+  # So older 32-bit phones (Moto e, low-end devices through ~2018) run
+  # vanilla Mob apps; features like :pythonx are what cut deeper.
   @base %{
     android: %{
       abis: ["arm64-v8a", "x86_64", "armeabi-v7a"],
       min_sdk: 28,
       reason:
-        "Mob's BEAM/erts is built for arm64-v8a, x86_64 (emulator), " <>
-          "and armeabi-v7a. Older 32-bit Android phones (Moto e, " <>
-          "low-end devices through ~2018) can run vanilla Mob apps " <>
-          "— the per-feature constraints below are what cut deeper."
+        "Mob apps are built with minSdk 28 (Android 9) and ship the BEAM " <>
+          "for arm64-v8a, x86_64 (emulator) and armeabi-v7a only."
     },
     ios: %{
       abis: ["arm64"],
@@ -218,6 +218,11 @@ defmodule MobDev.SupportMatrix do
   end
 
   defp check_platform(feature, %Device{} = device, %{abis: abis, min_sdk: min_sdk} = req) do
+    base = Map.fetch!(@base, device.platform)
+    # A feature limit no tighter than the base one is already reported as
+    # `:base`; repeating it per feature would print the same refusal twice.
+    feature? = feature != :base
+
     abi_issue =
       cond do
         # Discovery may not populate abi (older mob_dev installs, or
@@ -226,6 +231,7 @@ defmodule MobDev.SupportMatrix do
         # false positive that blocks a valid device.
         device.abi == nil -> nil
         device.abi in abis -> nil
+        feature? and device.abi not in base.abis -> nil
         true -> abi_message(feature, device, abis, req)
       end
 
@@ -233,6 +239,7 @@ defmodule MobDev.SupportMatrix do
       cond do
         device.sdk_level == nil -> nil
         device.sdk_level >= min_sdk -> nil
+        feature? and min_sdk <= base.min_sdk -> nil
         true -> sdk_message(feature, device, min_sdk, req)
       end
 
@@ -243,7 +250,7 @@ defmodule MobDev.SupportMatrix do
 
   defp abi_message(feature, device, abis, req) do
     base =
-      "#{label(feature)} requires #{device.platform} #{Enum.join(abis, " or ")}; " <>
+      "#{label(feature)} requires #{platform_name(device.platform)} #{Enum.join(abis, " or ")}; " <>
         "this device is #{device.abi}."
 
     case Map.get(req, :reason) do
@@ -254,14 +261,24 @@ defmodule MobDev.SupportMatrix do
 
   defp sdk_message(feature, device, min_sdk, req) do
     base =
-      "#{label(feature)} requires #{device.platform} SDK/version " <>
-        ">= #{min_sdk}; this device is at #{device.sdk_level}."
+      case device.platform do
+        :android ->
+          "#{label(feature)} requires Android API level >= #{min_sdk}; " <>
+            "this device is at API #{device.sdk_level}."
+
+        :ios ->
+          "#{label(feature)} requires iOS >= #{min_sdk}; " <>
+            "this device runs iOS #{device.sdk_level}."
+      end
 
     case Map.get(req, :reason) do
       nil -> base
       detail -> base <> " " <> detail
     end
   end
+
+  defp platform_name(:android), do: "Android"
+  defp platform_name(:ios), do: "iOS"
 
   defp label(:base), do: "Mob"
   defp label(feature), do: to_string(feature)

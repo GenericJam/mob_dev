@@ -45,6 +45,12 @@ defmodule Mix.Tasks.Mob.Deploy do
   and say so. A claim is yours when its session matches `AGENT_DEVICE_SESSION`.
   A claimed device named with `--device` is still used, after a warning.
 
+  Before building, every selected device is checked against the Mob device
+  floor (`MobDev.SupportMatrix`, guides/support_matrix.md): Android API level
+  28+ on arm64-v8a, x86_64 or armeabi-v7a, iOS 17+, plus any limits of the
+  project's features (Pythonx). A device below it stops the deploy with the
+  reason. Set `MOB_FORCE_DEPLOY=1` to skip the check.
+
   ## Options
 
     * `--native`              — build native binaries before pushing BEAMs
@@ -958,7 +964,8 @@ defmodule Mix.Tasks.Mob.Deploy do
 
         IO.puts(
           "  See guides/support_matrix.md for the device floor, " <>
-            "or pick a different device with #{IO.ANSI.cyan()}--device <id>#{IO.ANSI.reset()}."
+            "pick a different device with #{IO.ANSI.cyan()}--device <id>#{IO.ANSI.reset()}, " <>
+            "or set #{IO.ANSI.cyan()}MOB_FORCE_DEPLOY=1#{IO.ANSI.reset()} to skip this check."
         )
 
         Mix.raise("Device compatibility check failed")
