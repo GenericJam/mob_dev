@@ -174,13 +174,14 @@ defmodule MobDev.SupportMatrixTest do
       assert pythonx.reason =~ "requires Android arm64-v8a or x86_64; this device is armeabi-v7a."
     end
 
-    test "an ABI outside the base list is refused once, as :base" do
+    test "an ABI outside the base list gets the base refusal and Pythonx's narrower one" do
       device = %Device{platform: :android, serial: "x86-emu", abi: "x86", sdk_level: 30}
 
-      assert {:error, [%{feature: :base} = issue]} =
+      assert {:error, [%{feature: :base} = base, %{feature: :pythonx} = pythonx]} =
                SupportMatrix.check_device(device, [:pythonx])
 
-      assert issue.reason =~ "requires Android arm64-v8a or x86_64 or armeabi-v7a"
+      assert base.reason =~ "requires Android arm64-v8a or x86_64 or armeabi-v7a"
+      assert pythonx.reason =~ "requires Android arm64-v8a or x86_64; this device is x86."
     end
 
     test "missing abi/sdk on a device skips the check (don't false-positive)" do

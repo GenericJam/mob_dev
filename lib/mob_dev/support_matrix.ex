@@ -219,8 +219,10 @@ defmodule MobDev.SupportMatrix do
 
   defp check_platform(feature, %Device{} = device, %{abis: abis, min_sdk: min_sdk} = req) do
     base = Map.fetch!(@base, device.platform)
-    # A feature limit no tighter than the base one is already reported as
-    # `:base`; repeating it per feature would print the same refusal twice.
+    # A feature limit no tighter than the base one (a min_sdk at or below the
+    # base's, an ABI list holding every base ABI) is already reported as
+    # `:base`; repeating it would print the same refusal twice. A narrower
+    # limit is still reported, so the user sees every refusal at once.
     feature? = feature != :base
 
     abi_issue =
@@ -231,7 +233,7 @@ defmodule MobDev.SupportMatrix do
         # false positive that blocks a valid device.
         device.abi == nil -> nil
         device.abi in abis -> nil
-        feature? and device.abi not in base.abis -> nil
+        feature? and Enum.all?(base.abis, &(&1 in abis)) -> nil
         true -> abi_message(feature, device, abis, req)
       end
 
