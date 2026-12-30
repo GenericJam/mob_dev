@@ -156,17 +156,7 @@ defmodule MobDev.KotlinGradlePlugin do
   defp strip_comments(@catalog, content),
     do: Regex.replace(Regex.compile!("(?m)#.*$"), content, "")
 
-  # Quoted strings are matched first and kept, so `'META-INF/*'` doesn't
-  # open a block comment and `'file:///…'` isn't cut at `//`.
-  defp strip_comments(_build_file, content) do
-    "\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|(?s:/\\*.*?\\*/)|//[^\\n]*"
-    |> Regex.compile!()
-    |> Regex.replace(content, fn
-      "/*" <> _ -> ""
-      "//" <> _ -> ""
-      string -> string
-    end)
-  end
+  defp strip_comments(_build_file, content), do: MobDev.GradleSource.strip_comments(content)
 
   # ── Build scripts ─────────────────────────────────────────────────────────
 

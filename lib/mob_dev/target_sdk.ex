@@ -11,7 +11,8 @@ defmodule MobDev.TargetSdk do
 
   Read from `android/app/build.gradle` or `android/app/build.gradle.kts`:
   `targetSdk 37`, `targetSdk = 37`, `targetSdkVersion 37` and
-  `targetSdk(37)`, on their own line. A value that isn't a literal
+  `targetSdk(37)`, on their own line, outside `//` and `/* … */` comments
+  (an upgraded app may keep its old value in one). A value that isn't a literal
   (`targetSdk libs.versions.target.get()`) is not guessed. When the file sets
   several (product flavors), the lowest counts: that is the upload Play
   rejects first.
@@ -59,7 +60,8 @@ defmodule MobDev.TargetSdk do
 
     Enum.find_value(@build_files, fn rel ->
       with {:ok, content} <- File.read(Path.join(root, rel)),
-           [_ | _] = matches <- Regex.scan(pattern, content, capture: :all_but_first) do
+           source = MobDev.GradleSource.strip_comments(content),
+           [_ | _] = matches <- Regex.scan(pattern, source, capture: :all_but_first) do
         {rel, matches |> Enum.map(fn [n] -> String.to_integer(n) end) |> Enum.min()}
       else
         _ -> nil

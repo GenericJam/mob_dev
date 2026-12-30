@@ -45,6 +45,21 @@ defmodule MobDev.TargetSdkTest do
       assert TargetSdk.read(root) == {"android/app/build.gradle", 36}
     end
 
+    test "ignores an old value kept in a block comment", %{tmp_dir: root} do
+      app(root, """
+      android {
+          defaultConfig {
+              /* before MOB-619:
+              targetSdk 35
+              */ targetSdk 37
+              /* targetSdk 34 */
+          }
+      }
+      """)
+
+      assert TargetSdk.read(root) == {"android/app/build.gradle", 37}
+    end
+
     test "does not guess a non-literal value", %{tmp_dir: root} do
       app(
         root,
