@@ -101,12 +101,20 @@ defmodule Mix.Tasks.Mob.AdaptivePropertyTest do
     end
   end
 
-  property "rotate takes the four right angles and auto, and nothing else" do
+  # Exactly as written: `090`, `+90` and `-0` are not angles (MOB-639).
+  property "rotate takes the four right angles and auto, as written, and nothing else" do
     check all arg <- one_of([member_of(@angles), word()]) do
       case Task.parse_args(["rotate", arg]) do
-        {:ok, %{action: {:rotate, degrees}}} -> assert degrees in [0, 90, 180, 270, :auto]
+        {:ok, %{action: {:rotate, rotation}}} -> assert to_string(rotation) == arg
         {:error, message} -> refute arg in @angles, message
       end
+    end
+  end
+
+  test "rotate refuses an angle not written as one of the four" do
+    for arg <- ["090", "+90", "-0", "90.0", " 90", "450"] do
+      assert {:error, "rotate takes 0, 90, 180, 270 or auto" <> _} =
+               Mix.Tasks.Mob.Adaptive.parse_args(["rotate", arg])
     end
   end
 end

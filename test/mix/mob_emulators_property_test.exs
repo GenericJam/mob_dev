@@ -77,7 +77,7 @@ defmodule Mix.Tasks.Mob.EmulatorsPropertyTest do
 
   property "a negated switch anywhere is an error, so --no-stop never stops anything" do
     check all argv <- one_of([command(), argv()]),
-              negated <- member_of(Enum.map(@booleans, &"--no-#{&1}")),
+              negated <- member_of(Enum.flat_map(@booleans, &["--no-#{&1}", "--#{&1}=false"])),
               at <- integer(0..length(argv)),
               # Not where a string switch would take it as its value.
               at == 0 or Enum.at(argv, at - 1) not in Enum.map(@strings, &"--#{&1}") do
@@ -92,6 +92,9 @@ defmodule Mix.Tasks.Mob.EmulatorsPropertyTest do
 
     assert {:error, "Invalid option(s): --no-stop"} =
              Emulators.parse_args(~w(--no-stop --stop --all))
+
+    assert {:error, "Invalid option(s): --no-stop"} =
+             Emulators.parse_args(~w(--stop=false --stop --all))
   end
 
   # The property's shrunk case: `$` matches before a trailing newline.

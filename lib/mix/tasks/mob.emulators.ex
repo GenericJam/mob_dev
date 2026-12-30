@@ -131,14 +131,15 @@ defmodule Mix.Tasks.Mob.Emulators do
     end
   end
 
-  # OptionParser turns `--no-stop` into `stop: false`; an action is picked by
-  # the key alone, so `--no-stop --all` would stop everything. A later
-  # `--stop` overwrites that `false`, so a negation is read from argv as well
-  # (MOB-639); the `false`s catch `--stop=false`. A token starting with `--`
-  # is never taken as a switch's value, and none counts after `--`.
+  # OptionParser turns `--no-stop` and `--stop=false` into `stop: false`; an
+  # action is picked by the key alone, so `--no-stop --all` would stop
+  # everything. A later `--stop` overwrites that `false`, so a negation is
+  # read from argv as well (MOB-639). A token starting with `--` is never
+  # taken as a switch's value, and none counts after `--`.
   defp select_action(opts, args) do
     written =
-      for "--no-" <> name <- Enum.take_while(args, &(&1 != "--")),
+      for arg <- Enum.take_while(args, &(&1 != "--")),
+          name = negated_name(arg),
           name in @boolean_names,
           do: "--no-" <> name
 
@@ -154,6 +155,17 @@ defmodule Mix.Tasks.Mob.Emulators do
       {:error, _} = error -> error
     end
   end
+
+  defp negated_name("--no-" <> name), do: name
+
+  defp negated_name("--" <> switch) do
+    case String.split(switch, "=", parts: 2) do
+      [name, "false"] -> name
+      _ -> nil
+    end
+  end
+
+  defp negated_name(_arg), do: nil
 
   defp single_action(opts) do
     case Enum.filter(@actions, &Keyword.has_key?(opts, &1)) do

@@ -47,8 +47,8 @@ defmodule MobDev.AdaptivePropertyTest do
   end
 
   property "WIDTHxHEIGHT is those pixels; WIDTH and WIDTHdp keep the physical height, dp at the display density" do
-    check all w <- positive_integer(),
-              h <- positive_integer(),
+    check all w <- integer(1..10_000),
+              h <- integer(1..10_000),
               height <- integer(1..4_000),
               dpi <- dpi() do
       state = state(1_000, height, dpi)

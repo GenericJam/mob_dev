@@ -104,12 +104,12 @@ defmodule Mix.Tasks.Mob.Adaptive do
   defp parse_action(["half-open"]), do: {:ok, :half_open}
   defp parse_action(["rotate", "auto"]), do: {:ok, {:rotate, :auto}}
 
-  defp parse_action(["rotate", degrees]) do
-    case Integer.parse(degrees) do
-      {n, ""} when n in [0, 90, 180, 270] -> {:ok, {:rotate, n}}
-      _ -> {:error, "rotate takes 0, 90, 180, 270 or auto, got #{inspect(degrees)}"}
-    end
-  end
+  # The angle exactly as written: "090" or "+90" is not one (MOB-639).
+  defp parse_action(["rotate", degrees]) when degrees in ~w(0 90 180 270),
+    do: {:ok, {:rotate, String.to_integer(degrees)}}
+
+  defp parse_action(["rotate", degrees]),
+    do: {:error, "rotate takes 0, 90, 180, 270 or auto, got #{inspect(degrees)}"}
 
   defp parse_action(["split"]), do: {:ok, {:split, nil}}
   defp parse_action(["split", package]), do: {:ok, {:split, package}}

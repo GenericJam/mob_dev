@@ -49,9 +49,19 @@ defmodule MobDev.ConfigPropertyTest do
                   term()
                 ]) do
       platforms = Config.parse_platforms(value)
-      named = if is_list(value), do: Enum.filter([:android, :ios], &(&1 in value)), else: []
 
-      assert platforms == if(named == [], do: [:android, :ios], else: named)
+      named =
+        if is_list(value),
+          do: MapSet.intersection(MapSet.new(value), MapSet.new([:ios, :android])),
+          else: MapSet.new()
+
+      # Never empty, no repeats, always in the order :android, :ios.
+      assert [_ | _] = platforms
+      assert platforms == Enum.uniq(platforms) and platforms == Enum.sort(platforms)
+
+      # Exactly the platforms named, or both when none is.
+      expected = if MapSet.size(named) == 0, do: MapSet.new([:android, :ios]), else: named
+      assert MapSet.new(platforms) == expected
     end
   end
 

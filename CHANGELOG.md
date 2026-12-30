@@ -60,9 +60,12 @@
   `com.example.*` ones. It now falls back to `com.example`, as an empty value
   did. `mix mob.adopt` reads the same prefix.
 - **`mix mob.emulators` rejects a negated switch followed by the switch
-  itself (MOB-639).** `--no-stop --stop --all` stopped everything, because
-  the later `--stop` overwrote the negation. It is an error, like every other
-  negated switch.
+  itself (MOB-639).** `--no-stop --stop --all` (or `--stop=false --stop
+  --all`) stopped everything, because the later `--stop` overwrote the
+  negation. It is an error, like every other negated switch.
+- **`mix mob.adaptive rotate` takes the angle exactly as written (MOB-639).**
+  `090`, `+90` and `-0` were read as numbers and accepted; now only `0`,
+  `90`, `180`, `270` and `auto` are.
 - **`mix mob.emulators --api` rejects a value with a trailing newline
   (MOB-639).** `--api "36\n"` passed the check and reached `avdmanager`.
 - **`mix mob.adaptive resize WIDTHdp` with a width too large for a float is a
