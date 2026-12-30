@@ -531,6 +531,7 @@ defmodule MobDev.NativeBuildTest do
       assert src =~ "package io.mob.plugin"
       assert src =~ "import android.app.Activity"
       assert src =~ "object MobPluginBootstrap"
+      assert src =~ "fun registerProcess()"
       assert src =~ "fun registerAll(activity: Activity)"
       assert src =~ "io.mob.bluetooth.MobBluetoothBridge.register()"
       assert src =~ "handOff(io.mob.bluetooth.MobBluetoothBridge, activity)"
@@ -541,6 +542,25 @@ defmodule MobDev.NativeBuildTest do
       assert src =~ "private fun collectPermissionProvider(bridge: Any)"
       assert src =~ "(bridge as? MobPermissionProvider)?.let {"
       refute src =~ "MobBluetoothBridge as? MobActivityAware"
+    end
+
+    # MOB-638: MobRuntime registers the bridges in a process that may never get
+    # an activity, so register() can't sit behind the handOff; and an activity
+    # from an older template calls registerAll alone, so it must still register.
+    test "__bootstrap_kotlin__ registers once per process without an activity, and registerAll registers first" do
+      src = NativeBuild.__bootstrap_kotlin__(["io.mob.wake.MobWakeBridge"])
+
+      [_, process] = Regex.run(~r/fun registerProcess\(\) \{(.*?)\n    \}/s, src)
+      [_, all] = Regex.run(~r/fun registerAll\(activity: Activity\) \{(.*?)\n    \}/s, src)
+
+      assert process =~ "if (registered) return\n        registered = true"
+      assert process =~ "io.mob.wake.MobWakeBridge.register()"
+      assert process =~ "collectPermissionProvider(io.mob.wake.MobWakeBridge)"
+      refute process =~ "activity"
+      assert src =~ "@Synchronized\n    fun registerProcess()"
+
+      assert all ==
+               "\n        registerProcess()\n        handOff(io.mob.wake.MobWakeBridge, activity)"
     end
 
     test "__bootstrap_kotlin__ always exposes permissionsFor for core to consult" do
@@ -574,15 +594,17 @@ defmodule MobDev.NativeBuildTest do
       assert [_] = Regex.scan(~r/as\? MobPermissionProvider/, src)
     end
 
-    test "__bootstrap_kotlin__ emits an empty registerAll body and no register helpers when no bridges" do
+    test "__bootstrap_kotlin__ emits empty bodies and no register helpers when no bridges" do
       src = NativeBuild.__bootstrap_kotlin__([])
+      assert src =~ "fun registerProcess() {}"
       assert src =~ "fun registerAll(activity: Activity) {}"
       refute src =~ ".register()"
       refute src =~ "handOff"
       refute src =~ "collectPermissionProvider"
+      refute src =~ "registered"
     end
 
-    test "__bootstrap_kotlin__ splices the ui_components half into registerAll" do
+    test "__bootstrap_kotlin__ splices the ui_components half into registerProcess" do
       ui = %{
         call: "registerUiComponents()",
         body:
@@ -615,7 +637,10 @@ defmodule MobDev.NativeBuildTest do
 
       src = NativeBuild.__bootstrap_kotlin__([], ui)
 
-      assert src =~ "fun registerAll(activity: Activity) {\n        registerUiComponents()\n    }"
+      assert src =~
+               "fun registerProcess() {\n        if (registered) return\n        registered = true\n        registerUiComponents()\n    }"
+
+      assert src =~ "fun registerAll(activity: Activity) {\n        registerProcess()\n    }"
       refute src =~ "handOff"
       refute src =~ "collectPermissionProvider(io"
     end
@@ -666,6 +691,57 @@ defmodule MobDev.NativeBuildTest do
       on_exit(fn -> File.rm_rf!(root) end)
 
       assert NativeBuild.__android_app_package__(root) == nil
+    end
+
+    test "__runtime_kotlin__ loads and starts the app it is generated for" do
+      src = NativeBuild.__runtime_kotlin__("wake_control")
+      assert src =~ "package io.mob.plugin"
+      assert src =~ "object MobRuntime"
+      # The library mob_dev builds (lib<app>.so), and src/<app>.erl's module:
+      # the BEAM runs <app>:start/0.
+      assert src =~ ~s(private const val APP = "wake_control")
+      assert src =~ "System.loadLibrary(APP)"
+      assert src =~ "nativeRunBeam(APP)"
+    end
+
+    test "__runtime_kotlin__ matches mob's JNI entry points and runtime states" do
+      src = NativeBuild.__runtime_kotlin__("my_app")
+
+      # mob_beam.zig exports Java_io_mob_plugin_MobRuntime_<name>; a renamed or
+      # retyped one is an UnsatisfiedLinkError on the device, not a build error.
+      for decl <- [
+            "@JvmStatic private external fun nativeInit(context: Context)",
+            "@JvmStatic private external fun nativeAttachActivity(activity: Activity)",
+            "@JvmStatic private external fun nativeClaimStart(): Boolean",
+            "@JvmStatic private external fun nativeRunBeam(appModule: String)",
+            "@JvmStatic private external fun nativeState(): Int"
+          ] do
+        assert src =~ decl
+      end
+
+      # runtime_state.zig: idle 0, starting 1, ready 2, failed 3.
+      assert src =~ "private const val READY = 2"
+      assert src =~ "private const val FAILED = 3"
+    end
+
+    test "__runtime_kotlin__ claims the start before it spawns the BEAM's thread" do
+      src = NativeBuild.__runtime_kotlin__("my_app")
+
+      [_, ensure] =
+        Regex.run(
+          ~r/fun ensureStarted\(context: Context, launchIntent: Intent\?\) \{(.*?)\n    \}/s,
+          src
+        )
+
+      claim = :binary.match(ensure, "if (!nativeClaimStart()) return") |> elem(0)
+      spawn = :binary.match(ensure, ~s|Thread({ boot(app) }, "beam-main").start()|) |> elem(0)
+      assert claim < spawn
+
+      # The bridges are registered before the BEAM can load a plugin NIF.
+      [_, set_up] =
+        Regex.run(~r/private fun setUp\(from: Context\): Context \{(.*?)\n    \}/s, src)
+
+      assert set_up =~ "nativeInit(app)\n            MobPluginBootstrap.registerProcess()"
     end
 
     test "__activity_aware_kotlin__ emits the stable MobActivityAware contract" do
