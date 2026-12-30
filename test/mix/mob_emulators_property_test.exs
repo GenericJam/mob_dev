@@ -93,7 +93,7 @@ defmodule Mix.Tasks.Mob.EmulatorsPropertyTest do
     assert {:error, "Invalid option(s): --no-stop"} =
              Emulators.parse_args(~w(--no-stop --stop --all))
 
-    assert {:error, "Invalid option(s): --no-stop"} =
+    assert {:error, "Invalid option(s): --stop=false"} =
              Emulators.parse_args(~w(--stop=false --stop --all))
   end
 

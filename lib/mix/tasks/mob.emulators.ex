@@ -134,16 +134,16 @@ defmodule Mix.Tasks.Mob.Emulators do
   # OptionParser turns `--no-stop` and `--stop=false` into `stop: false`; an
   # action is picked by the key alone, so `--no-stop --all` would stop
   # everything. A later `--stop` overwrites that `false`, so a negation is
-  # read from argv as well (MOB-639). A token starting with `--` is never
-  # taken as a switch's value, and none counts after `--`.
+  # read from argv instead (MOB-639), and reported as typed. Every `false`
+  # comes from such a token: a token starting with `--` is never taken as a
+  # switch's value, and none counts after `--`.
   defp select_action(opts, args) do
-    written =
+    negated =
       for arg <- Enum.take_while(args, &(&1 != "--")),
           name = negated_name(arg),
           name in @boolean_names,
-          do: "--no-" <> name
-
-    negated = Enum.uniq(written ++ for({key, false} <- opts, do: "--no-#{key}"))
+          uniq: true,
+          do: arg
 
     with [] <- negated,
          {:ok, action} <- single_action(opts),
