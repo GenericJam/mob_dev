@@ -19,6 +19,23 @@
   same way. mob_new 0.6.36's MainActivity uses it; a plugin's background
   entry point calls it itself (mob's plugins guide, "Android entry points
   that can start the app's process").
+- **`mix mob.doctor` checks the Android `targetSdk` against Google Play
+  (MOB-619).** New `MobDev.TargetSdk` reads `targetSdk` from
+  `android/app/build.gradle(.kts)` and doctor warns when it is below Play's
+  requirement for new apps and updates on the day it runs: API 36 since
+  2026-08-31, API 37 from 2027-08-31. Apps generated before mob_new's MOB-619
+  template target 35, so Play already rejects their updates; the warning
+  points at mob_new's CHANGELOG for the Gradle edits. An app that meets
+  today's requirement gets an ok row naming the next one.
+
+### Documentation
+
+- **Publishing guide: targetSdk 37 (MOB-619).** "Configure Android target
+  SDK" and the matching troubleshooting entry now give Play's current
+  requirement (36, and 37 from 2027-08-31), the template's `compileSdk 37` /
+  `compileSdkMinor 1` / `targetSdk 37`, and the two Android 17 changes that
+  targeting 37 brings to check before uploading (orientation locks ignored
+  on large screens, the local network permission).
 
 ### Changed
 
