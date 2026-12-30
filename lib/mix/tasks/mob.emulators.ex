@@ -96,6 +96,8 @@ defmodule Mix.Tasks.Mob.Emulators do
 
   @actions [:create, :presets, :start, :stop, :list]
 
+  @boolean_names for {name, :boolean} <- @switches, do: Atom.to_string(name)
+
   # The options each action reads; anything else given with it is an error.
   @action_options %{
     list: [:list, :android, :ios],
@@ -113,10 +115,12 @@ defmodule Mix.Tasks.Mob.Emulators do
   def parse_args(args) do
     case OptionParser.parse(args, strict: @switches) do
       {opts, [], []} ->
-        if opts[:api] && not Regex.match?(Regex.compile!("^\\d+(\\.\\d+)?$"), opts[:api]) do
+        # \A and \z, not ^ and $: `$` also matches before a trailing newline,
+        # which let `--api "36\n"` through (MOB-639).
+        if opts[:api] && not Regex.match?(Regex.compile!("\\A\\d+(\\.\\d+)?\\z"), opts[:api]) do
           {:error, "Invalid option(s): --api #{opts[:api]} (an API level like 36 or 37.0)"}
         else
-          select_action(opts)
+          select_action(opts, args)
         end
 
       {_opts, [], invalid} ->
@@ -128,9 +132,17 @@ defmodule Mix.Tasks.Mob.Emulators do
   end
 
   # OptionParser turns `--no-stop` into `stop: false`; an action is picked by
-  # the key alone, so `--no-stop --all` would stop everything.
-  defp select_action(opts) do
-    negated = for {key, false} <- opts, do: "--no-#{key}"
+  # the key alone, so `--no-stop --all` would stop everything. A later
+  # `--stop` overwrites that `false`, so a negation is read from argv as well
+  # (MOB-639); the `false`s catch `--stop=false`. A token starting with `--`
+  # is never taken as a switch's value, and none counts after `--`.
+  defp select_action(opts, args) do
+    written =
+      for "--no-" <> name <- Enum.take_while(args, &(&1 != "--")),
+          name in @boolean_names,
+          do: "--no-" <> name
+
+    negated = Enum.uniq(written ++ for({key, false} <- opts, do: "--no-#{key}"))
 
     with [] <- negated,
          {:ok, action} <- single_action(opts),

@@ -58,10 +58,12 @@ defmodule MobDev.Config do
   """
   @spec bundle_prefix() :: String.t()
   def bundle_prefix do
-    case System.get_env("MOB_BUNDLE_PREFIX") do
-      nil -> "com.example"
+    # Trimmed before the empty check: a whitespace-only value is unset too,
+    # not an empty prefix, which `mix mob.uninstall --all-apps` would match
+    # against every app on the device (MOB-639).
+    case "MOB_BUNDLE_PREFIX" |> System.get_env("") |> String.trim() do
       "" -> "com.example"
-      raw -> String.trim(raw)
+      prefix -> prefix
     end
   end
 

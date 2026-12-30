@@ -153,6 +153,23 @@ For hardware tests, use `@tag :integration` and skip them in CI:
 test "lists connected Android devices" do ...
 ```
 
+### Property tests
+
+New pure code with an invariant you can state for every input gets a property
+test next to its example tests: `foo_property_test.exs` beside
+`foo_test.exs`, with `use ExUnitProperties` (`stream_data`, test-only). The
+usual candidate here is argv and config parsing: any input gives a valid
+result or a clear error, never a raise, and unknown and negated switches are
+rejected. State the documented contract, not the implementation, and generate
+the edges: zero, negatives, huge numbers, empty and unicode strings, a valid
+value with a stray character either side. Keep StreamData's default 100 runs
+a property.
+
+A failure prints the shrunk input and the seed: rerun it with
+`mix test path/to/foo_property_test.exs --seed N`. Fix the bug and keep the
+shrunk value as an example test beside the property; a fix too large for the
+PR gets a Linear issue and `@tag :skip` on the property, naming the issue.
+
 ## Verification fidelity ladder
 
 This repo builds and deploys other people's apps, so its failures are mostly
