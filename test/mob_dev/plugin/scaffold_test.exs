@@ -104,6 +104,16 @@ defmodule MobDev.Plugin.ScaffoldTest do
       assert m.mob_version == "~> 9.9"
     end
 
+    test "every tier's mix.exs declares mob_dev's Elixir minimum (~> 1.19)" do
+      expected = Mix.Project.config()[:elixir]
+
+      for tier <- 0..4 do
+        files = Scaffold.files_for(tier, "mob_demo_widget")
+        mix_exs = content_for(files, "mix.exs")
+        assert mix_exs =~ ~s(elixir: "#{expected}")
+      end
+    end
+
     test "a scaffolded plugin's manifest is satisfied by a matching mob version" do
       # The whole point: validate the generated manifest against a mob the
       # default actually targets (not the stale 0.6 the validator used to OK).

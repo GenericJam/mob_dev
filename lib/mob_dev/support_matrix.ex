@@ -100,10 +100,8 @@ defmodule MobDev.SupportMatrix do
     },
     ios: %{
       abis: ["arm64"],
-      min_sdk: 13,
-      reason:
-        "Mob targets iOS 13+ and bundles arm64 OTP. The simulator slice is " <>
-          "arm64 on Apple Silicon Macs, x86_64 on Intel Macs."
+      min_sdk: 17,
+      reason: "Mob targets iOS 17.0+ and bundles arm64 OTP (device and Apple Silicon simulator)."
     }
   }
 
@@ -140,10 +138,11 @@ defmodule MobDev.SupportMatrix do
       },
       ios: %{
         abis: ["arm64"],
-        min_sdk: 13,
+        min_sdk: 17,
         reason:
           "Pythonx on iOS bundles BeeWare's Python-Apple-support framework " <>
-            "(arm64 device + arm64/x86_64 simulator). iOS 13 is the BeeWare floor."
+            "(arm64 device + arm64/x86_64 simulator). BeeWare's own floor is " <>
+            "iOS 13, below Mob's iOS 17.0 deployment target."
       }
     }
   end

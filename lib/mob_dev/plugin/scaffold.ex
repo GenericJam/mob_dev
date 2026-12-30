@@ -539,7 +539,7 @@ defmodule MobDev.Plugin.Scaffold do
         [
           app: :#{name},
           version: "0.1.0",
-          elixir: "~> 1.17",
+          elixir: "~> 1.19",
           deps: deps()
         ]
       end
@@ -574,7 +574,7 @@ defmodule MobDev.Plugin.Scaffold do
         [
           app: :#{name},
           version: "0.1.0",
-          elixir: "~> 1.17",
+          elixir: "~> 1.19",
           description: "A Mob plugin.",
           source_url: @source_url,
           package: package(),

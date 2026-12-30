@@ -15,7 +15,9 @@ defmodule MobDev.SupportMatrixTest do
       assert "armeabi-v7a" in reqs.android.abis
       assert reqs.android.min_sdk >= 28
       assert "arm64" in reqs.ios.abis
-      assert reqs.ios.min_sdk >= 13
+      assert reqs.ios.min_sdk == 17
+      assert reqs.ios.reason =~ "17.0"
+      refute reqs.ios.reason =~ "x86_64"
     end
 
     test ":pythonx names Chaquopy as the upstream constraint" do
@@ -27,6 +29,7 @@ defmodule MobDev.SupportMatrixTest do
       # The reason needs to call out the upstream-vendor cause — silent
       # "out of scope" doesn't honor users who lose access.
       assert reqs.android.reason =~ "32-bit"
+      assert reqs.ios.min_sdk == 17
     end
 
     test "unknown feature returns nil" do
@@ -141,12 +144,33 @@ defmodule MobDev.SupportMatrixTest do
       assert SupportMatrix.check_device(device, [:pythonx]) == :ok
     end
 
+    test "fails an iOS 16 device on the base iOS 17.0 deployment target" do
+      device = %Device{
+        platform: :ios,
+        serial: "OLD-IOS-SIM",
+        name: "iPhone SE (3rd generation)",
+        version: "iOS 16.4",
+        sdk_level: 16
+      }
+
+      assert {:error, [issue]} = SupportMatrix.check_device(device, [])
+      assert issue.feature == :base
+      assert issue.reason =~ ">= 17"
+      assert issue.reason =~ "16"
+
+      assert {:error, issues} = SupportMatrix.check_device(device, [:pythonx])
+      assert Enum.any?(issues, &(&1.feature == :base))
+    end
+
     test "missing abi/sdk on a device skips the check (don't false-positive)" do
-      # Older mob_dev installs may produce devices without the new fields.
-      # Better to silently let those through than to red-light a perfectly
-      # good arm64 phone because discovery didn't query the prop yet.
+      # Older mob_dev installs or LAN-only iOS discovery may produce devices
+      # without these fields. Better to silently let those through than to
+      # red-light a valid device because discovery didn't report the OS version.
       device = %Device{platform: :android, serial: "old"}
       assert SupportMatrix.check_device(device, [:pythonx]) == :ok
+
+      ios_lan = %Device{platform: :ios, serial: "10.0.0.120"}
+      assert SupportMatrix.check_device(ios_lan, []) == :ok
     end
   end
 

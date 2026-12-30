@@ -44,7 +44,15 @@ defmodule MobDev.Discovery.IOS do
     case {lan, usb} do
       # Both found exactly one device — merge: keep WiFi IP for dist, use USB serial for devicectl.
       {[lan_dev], [usb_dev]} ->
-        [%{lan_dev | serial: usb_dev.serial, name: usb_dev.name, version: usb_dev.version}]
+        [
+          %{
+            lan_dev
+            | serial: usb_dev.serial,
+              name: usb_dev.name,
+              version: usb_dev.version,
+              sdk_level: usb_dev.sdk_level
+          }
+        ]
 
       # Multiple LAN devices + USB devices — can't auto-correlate IPs to UDIDs.
       # Return USB devices (have proper UDIDs for devicectl) plus any LAN devices
@@ -533,6 +541,7 @@ defmodule MobDev.Discovery.IOS do
       serial: udid,
       name: name,
       version: version,
+      sdk_level: parse_ios_major_version(version),
       type: :simulator,
       status: :booted
     }
@@ -555,18 +564,30 @@ defmodule MobDev.Discovery.IOS do
     end
   end
 
+  @doc false
+  @spec parse_ios_major_version(String.t() | nil) :: pos_integer() | nil
+  def parse_ios_major_version("iOS " <> rest) do
+    case Integer.parse(rest) do
+      {major, _} when major > 0 -> major
+      _ -> nil
+    end
+  end
+
+  def parse_ios_major_version(_), do: nil
+
   defp do_list_physical do
     case System.cmd("ideviceinfo", ["-k", "UniqueDeviceID"], stderr_to_stdout: true) do
       {udid, 0} ->
         udid = String.trim(udid)
         name = ideviceinfo(udid, "DeviceName")
-        version = ideviceinfo(udid, "ProductVersion")
+        version = "iOS #{ideviceinfo(udid, "ProductVersion")}"
 
         d = %Device{
           platform: :ios,
           serial: udid,
           name: name,
-          version: "iOS #{version}",
+          version: version,
+          sdk_level: parse_ios_major_version(version),
           type: :physical,
           status: :discovered
         }

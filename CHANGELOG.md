@@ -35,6 +35,17 @@
   start works in it, but an activity opened during that start repeats the
   runtime's setup while the BEAM starts. The warning lists the edits;
   `MobDev.RuntimeStart` is the check.
+- **`mix mob.doctor` and `mix mob.new_plugin` now require Elixir 1.19
+  (MOB-596).** Raised `@min_elixir` in `mix mob.doctor` from `1.18.0` to
+  `1.19.0` and the `mix mob.new_plugin` scaffold's `mix.exs` `elixir:`
+  requirement from `~> 1.17` to `~> 1.19`, matching `mob` and `mob_dev`.
+- **`MobDev.SupportMatrix` enforces the iOS 17.0 floor on every deploy
+  (MOB-592).** Raised the iOS minimum in `MobDev.SupportMatrix` from iOS 13
+  to iOS 17 (matching the `arm64-apple-ios17.0` builds), populated
+  `Device.sdk_level` from `Discovery.IOS` for simulators (`simctl`) and
+  USB-connected physical iOS devices (`ideviceinfo`), and removed the
+  `features == []` guard in `mix mob.deploy` so the pre-build compatibility
+  check runs for vanilla projects too, not only when `:pythonx` is enabled.
 
 ## [0.7.46] - 2026-12-29
 

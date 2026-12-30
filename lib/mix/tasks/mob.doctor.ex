@@ -147,7 +147,7 @@ defmodule Mix.Tasks.Mob.Doctor do
     end
   end
 
-  @min_elixir "1.18.0"
+  @min_elixir "1.19.0"
   @min_otp 26
   @warn_otp 27
 
@@ -155,9 +155,12 @@ defmodule Mix.Tasks.Mob.Doctor do
     [check_elixir(), check_otp(), check_hex()]
   end
 
-  defp check_elixir do
-    vsn = System.version()
+  defp check_elixir, do: __elixir_check_result__(System.version())
 
+  @doc false
+  @spec __elixir_check_result__(String.t()) ::
+          {:ok | :fail, String.t(), String.t(), String.t() | nil}
+  def __elixir_check_result__(vsn) do
     if Version.compare(vsn, @min_elixir) == :lt do
       {:fail, "Elixir", "#{vsn} — mob requires Elixir #{@min_elixir} or later",
        elixir_upgrade_hint()}

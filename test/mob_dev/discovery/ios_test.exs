@@ -24,6 +24,7 @@ defmodule MobDev.Discovery.IOSTest do
       assert device.type == :simulator
       assert device.status == :booted
       assert device.version == "iOS 18.0"
+      assert device.sdk_level == 18
     end
 
     test "skips non-booted simulators" do
@@ -134,6 +135,37 @@ defmodule MobDev.Discovery.IOSTest do
 
     test "falls back gracefully for unknown format" do
       assert IOS.parse_runtime_version("some.unknown.runtime.foo") == "foo"
+    end
+  end
+
+  describe "parse_ios_major_version/1 (MOB-592)" do
+    test "extracts the major version integer from formatted iOS versions" do
+      assert IOS.parse_ios_major_version("iOS 18.0") == 18
+      assert IOS.parse_ios_major_version("iOS 17.4.1") == 17
+      assert IOS.parse_ios_major_version("iOS 16") == 16
+      assert IOS.parse_ios_major_version("iOS 27.2") == 27
+    end
+
+    test "returns nil when the version is missing or unparseable" do
+      assert IOS.parse_ios_major_version(nil) == nil
+      assert IOS.parse_ios_major_version("iOS ") == nil
+      assert IOS.parse_ios_major_version("foo") == nil
+      assert IOS.parse_ios_major_version("watchOS 10.0") == nil
+    end
+
+    test "parse_simctl_json/1 populates sdk_level so SupportMatrix catches iOS 16 simulators" do
+      json =
+        Jason.encode!(%{
+          "devices" => %{
+            "com.apple.CoreSimulator.SimRuntime.iOS-16-4" => [
+              %{"udid" => "OLD-SIM", "name" => "iPhone 14", "state" => "Booted"}
+            ]
+          }
+        })
+
+      [device] = IOS.parse_simctl_json(json)
+      assert device.sdk_level == 16
+      assert {:error, [%{feature: :base}]} = MobDev.SupportMatrix.check_device(device, [])
     end
   end
 
