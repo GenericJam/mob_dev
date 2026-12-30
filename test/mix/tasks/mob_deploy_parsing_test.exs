@@ -231,6 +231,94 @@ defmodule Mix.Tasks.Mob.DeployParsingTest do
     end
   end
 
+  describe "device_compatibility_issues/2 (MOB-592)" do
+    @tag :tmp_dir
+    test "checks base floor even on a vanilla project without pythonx", %{tmp_dir: dir} do
+      File.write!(Path.join(dir, "mix.exs"), """
+      defmodule Vanilla.MixProject do
+        use Mix.Project
+        def project, do: [app: :vanilla, version: "0.1.0"]
+        defp deps, do: [{:mob, "~> 0.9"}]
+      end
+      """)
+
+      old_android = %Device{
+        platform: :android,
+        serial: "old-android",
+        name: "Old Android",
+        abi: "arm64-v8a",
+        sdk_level: 26
+      }
+
+      old_ios = %Device{
+        platform: :ios,
+        serial: "OLD-IOS",
+        name: "iPhone 14",
+        version: "iOS 16.4",
+        sdk_level: 16
+      }
+
+      assert [android_issue] = Deploy.device_compatibility_issues([old_android], dir)
+      assert android_issue.feature == :base
+      assert android_issue.reason =~ ">= 28"
+
+      assert [ios_issue] = Deploy.device_compatibility_issues([old_ios], dir)
+      assert ios_issue.feature == :base
+      assert ios_issue.reason =~ ">= 17"
+    end
+
+    @tag :tmp_dir
+    test "vanilla project passes supported Android (including armv7) and iOS 17+ devices", %{
+      tmp_dir: dir
+    } do
+      File.write!(Path.join(dir, "mix.exs"), """
+      defmodule Vanilla.MixProject do
+        use Mix.Project
+        def project, do: [app: :vanilla, version: "0.1.0"]
+        defp deps, do: [{:mob, "~> 0.9"}]
+      end
+      """)
+
+      moto_e = %Device{
+        platform: :android,
+        serial: "moto-e",
+        abi: "armeabi-v7a",
+        sdk_level: 29
+      }
+
+      ios_17 = %Device{
+        platform: :ios,
+        serial: "SIM-17",
+        version: "iOS 17.0",
+        sdk_level: 17
+      }
+
+      assert Deploy.device_compatibility_issues([moto_e, ios_17], dir) == []
+      assert Deploy.device_compatibility_issues([], dir) == []
+    end
+
+    @tag :tmp_dir
+    test "pythonx project adds feature-specific checks on top of the base floor", %{tmp_dir: dir} do
+      File.write!(Path.join(dir, "mix.exs"), """
+      defmodule PyApp.MixProject do
+        use Mix.Project
+        def project, do: [app: :py_app, version: "0.1.0"]
+        defp deps, do: [{:mob, "~> 0.9"}, {:pythonx, "~> 0.4"}]
+      end
+      """)
+
+      moto_e = %Device{
+        platform: :android,
+        serial: "moto-e",
+        abi: "armeabi-v7a",
+        sdk_level: 29
+      }
+
+      assert [issue] = Deploy.device_compatibility_issues([moto_e], dir)
+      assert issue.feature == :pythonx
+    end
+  end
+
   describe "--help" do
     test "the helper recognises both spellings" do
       assert MobDev.TaskHelp.help_requested?(["--help"])

@@ -36,7 +36,7 @@ defmodule MobDev.Device do
     # error message string if status == :error
     :error,
     # Android: "arm64-v8a" | "armeabi-v7a" | "x86_64" | "x86"
-    # iOS: nil — Apple devices are arm64 across the supported floor (iOS 13+)
+    # iOS: nil — Apple devices are arm64 across the supported floor (iOS 17+)
     #      and the simulator picks arch from the host. Captured via
     #      MobDev.SupportMatrix derivation, not adb getprop.
     :abi,

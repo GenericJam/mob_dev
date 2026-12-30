@@ -45,6 +45,12 @@ defmodule Mix.Tasks.Mob.Deploy do
   and say so. A claim is yours when its session matches `AGENT_DEVICE_SESSION`.
   A claimed device named with `--device` is still used, after a warning.
 
+  Before building, every selected device is checked against the Mob device
+  floor (`MobDev.SupportMatrix`, guides/support_matrix.md): Android API level
+  28+ on arm64-v8a, x86_64 or armeabi-v7a, iOS 17+, plus any limits of the
+  project's features (Pythonx). A device below it stops the deploy with the
+  reason. Set `MOB_FORCE_DEPLOY=1` to skip the check.
+
   ## Options
 
     * `--native`              — build native binaries before pushing BEAMs
@@ -313,10 +319,10 @@ defmodule Mix.Tasks.Mob.Deploy do
     required_platforms = required_platforms(opts, platforms, target_reference)
     beam_flags = resolve_beam_flags(opts)
 
-    # Validate every targeted device against the project's enabled
-    # features (Pythonx, etc.) BEFORE we waste time on a multi-minute
-    # native build that the device couldn't have run anyway. See
-    # `MobDev.SupportMatrix` for the per-feature requirements and why
+    # Validate every targeted device against the base Mob floor and the
+    # project's enabled features (Pythonx, etc.) BEFORE we waste time on a
+    # multi-minute native build that the device couldn't have run anyway. See
+    # `MobDev.SupportMatrix` for the base and per-feature requirements and why
     # silent failures here are particularly costly for users on older
     # / cheaper hardware.
     #
@@ -937,48 +943,47 @@ defmodule Mix.Tasks.Mob.Deploy do
   # error, and walk away assuming the framework is broken.
   #
   # We instead query each candidate device's properties up front, cross-
-  # reference them against the project's enabled features (Pythonx, etc.), and
-  # refuse to proceed with a clear, named-feature, named-reason error when
-  # there's a mismatch. The user finds out which device(s) won't work and why
-  # before any build runs.
+  # reference them against the base Mob floor and the project's enabled
+  # features (Pythonx, etc.), and refuse to proceed with a clear, named-
+  # feature, named-reason error when there's a mismatch. The user finds out
+  # which device(s) won't work and why before any build runs.
   #
   # We deliberately don't filter — if any one of the targeted devices fails,
   # we halt and surface every device that fails. Skipping unsupported devices
   # silently would just regrow the silent-failure problem at a different layer.
   defp validate_device_compatibility!(devices) do
-    project_dir = File.cwd!()
+    case device_compatibility_issues(devices, File.cwd!()) do
+      [] ->
+        :ok
+
+      issues ->
+        IO.puts("")
+        IO.puts("#{IO.ANSI.red()}Device compatibility check failed.#{IO.ANSI.reset()}")
+        IO.puts(MobDev.SupportMatrix.format_error(issues))
+        IO.puts("")
+
+        IO.puts(
+          "  See guides/support_matrix.md for the device floor, " <>
+            "pick a different device with #{IO.ANSI.cyan()}--device <id>#{IO.ANSI.reset()}, " <>
+            "or set #{IO.ANSI.cyan()}MOB_FORCE_DEPLOY=1#{IO.ANSI.reset()} to skip this check."
+        )
+
+        Mix.raise("Device compatibility check failed")
+    end
+  end
+
+  @doc false
+  @spec device_compatibility_issues([MobDev.Device.t()], Path.t()) ::
+          [MobDev.SupportMatrix.incompatibility()]
+  def device_compatibility_issues(devices, project_dir) do
     features = MobDev.SupportMatrix.enabled_features(project_dir)
 
-    if features == [] do
-      :ok
-    else
-      issues =
-        devices
-        |> Enum.flat_map(fn device ->
-          case MobDev.SupportMatrix.check_device(device, features) do
-            :ok -> []
-            {:error, items} -> items
-          end
-        end)
-
-      case issues do
-        [] ->
-          :ok
-
-        _ ->
-          IO.puts("")
-          IO.puts("#{IO.ANSI.red()}Device compatibility check failed.#{IO.ANSI.reset()}")
-          IO.puts(MobDev.SupportMatrix.format_error(issues))
-          IO.puts("")
-
-          IO.puts(
-            "  See guides/support_matrix.md for the per-feature device floor, " <>
-              "or pick a different device with #{IO.ANSI.cyan()}--device <id>#{IO.ANSI.reset()}."
-          )
-
-          Mix.raise("Device compatibility check failed")
+    Enum.flat_map(devices, fn device ->
+      case MobDev.SupportMatrix.check_device(device, features) do
+        :ok -> []
+        {:error, items} -> items
       end
-    end
+    end)
   end
 
   defp maybe_concat(list, true, fun), do: list ++ fun.()

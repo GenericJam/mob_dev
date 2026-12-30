@@ -1,6 +1,28 @@
 defmodule Mix.Tasks.Mob.DoctorTest do
   use ExUnit.Case, async: true
 
+  describe "__elixir_check_result__/1 (MOB-596)" do
+    test "fails Elixir 1.18.x, matching mob_dev's ~> 1.19 requirement" do
+      assert {:fail, "Elixir", detail, fix} =
+               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.18.4")
+
+      assert detail =~ "1.18.4"
+      assert detail =~ "1.19.0"
+      assert fix =~ "1.19.0"
+      refute Version.match?("1.18.4", Mix.Project.config()[:elixir])
+    end
+
+    test "accepts Elixir 1.19.0 and later" do
+      assert {:ok, "Elixir", "1.19.0", nil} =
+               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.19.0")
+
+      assert {:ok, "Elixir", "1.20.0", nil} =
+               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.20.0")
+
+      assert Version.match?("1.19.0", Mix.Project.config()[:elixir])
+    end
+  end
+
   describe "__zig_install_fix__/0" do
     test "pins the exact application-build Zig version" do
       fix = Mix.Tasks.Mob.Doctor.__zig_install_fix__()

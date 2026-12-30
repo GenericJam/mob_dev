@@ -616,7 +616,7 @@ narrowing functions). Don't make them private:
 
 - `Discovery.Android.parse_devices_output/1`
 - `Mix.Tasks.Mob.Release.security_gate_verdict/1`, `security_gate_accepted_lines/1`
-- `Discovery.IOS.parse_simctl_json/1`, `parse_simctl_text/1`, `parse_runtime_version/1`
+- `Discovery.IOS.parse_simctl_json/1`, `parse_simctl_text/1`, `parse_runtime_version/1`, `parse_ios_major_version/1`
 - `OtpDownloader.valid_otp_dir?/2`, `ios_device_extras_present?/1`
 - `PythonAppleSupport.valid_dir?/1`, `PythonAndroidSupport.valid_dir?/1`
 - `NativeBuild.narrow_platforms_for_device/2`, `ios_toolchain_available?/0`, `read_sdk_dir/1`, `fallback_entitlements_plist/3`, `device_entitlements_plist/3`
@@ -625,6 +625,7 @@ narrowing functions). Don't make them private:
   edges, including Info.plist and app resource wiring)
 - `NativeBuild.pythonx_in_project?/1`, `python_apple_support_env/2`
 - `NativeBuild.__prune_plugin_artifacts__/2` (the plugin-removal prune; ledger-tracked per merge concern)
+- `Mix.Tasks.Mob.Doctor.__elixir_check_result__/1`
 - `Mix.Tasks.Mob.Doctor.__zig_install_fix__/0`
 - `Mix.Tasks.Mob.Doctor.__zig_check_result__/1`
 - `Enable.inject_pythonx_dep/1`, `inject_pythonx_uv_init_gate/2`, `python_paths_module_template/1`
@@ -638,7 +639,7 @@ narrowing functions). Don't make them private:
   private per-app distribution cookie, its legacy fallback, and its launch plumbing)
 - `Emulators.parse_simctl_json/1`, `find_emulator_binary/1`
 - `Provision.diagnose_xcodebuild_failure/1`
-- `Mix.Tasks.Mob.Deploy.failure_message/3` (which bucket makes a deploy exit non-zero)
+- `Mix.Tasks.Mob.Deploy.failure_message/3` (which bucket makes a deploy exit non-zero), `device_compatibility_issues/2` (the unconditional pre-build SupportMatrix check)
 - `Uninstaller.resolve_apps_for_device/3` (which id gets uninstalled, per platform)
 - `Mix.Tasks.Mob.Doctor.__inactive_nif_plugins_check__/2`, and the documented
   pure kernels of `MobDev.Plugin.NifActivation` (`inactive_nif_plugins/3`,

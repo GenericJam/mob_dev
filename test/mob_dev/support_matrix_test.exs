@@ -15,7 +15,9 @@ defmodule MobDev.SupportMatrixTest do
       assert "armeabi-v7a" in reqs.android.abis
       assert reqs.android.min_sdk >= 28
       assert "arm64" in reqs.ios.abis
-      assert reqs.ios.min_sdk >= 13
+      assert reqs.ios.min_sdk == 17
+      assert reqs.ios.reason =~ "17.0"
+      refute reqs.ios.reason =~ "x86_64"
     end
 
     test ":pythonx names Chaquopy as the upstream constraint" do
@@ -27,6 +29,7 @@ defmodule MobDev.SupportMatrixTest do
       # The reason needs to call out the upstream-vendor cause — silent
       # "out of scope" doesn't honor users who lose access.
       assert reqs.android.reason =~ "32-bit"
+      assert reqs.ios.min_sdk == 17
     end
 
     test "unknown feature returns nil" do
@@ -125,8 +128,10 @@ defmodule MobDev.SupportMatrixTest do
         sdk_level: 26
       }
 
-      assert {:error, issues} = SupportMatrix.check_device(device, [])
-      assert Enum.any?(issues, fn %{reason: r} -> r =~ "SDK" end)
+      assert {:error, [%{feature: :base, reason: reason}]} =
+               SupportMatrix.check_device(device, [])
+
+      assert reason =~ "Android API level >= 28"
     end
 
     test "passes an iOS arm64 device on the base requirement" do
@@ -141,12 +146,53 @@ defmodule MobDev.SupportMatrixTest do
       assert SupportMatrix.check_device(device, [:pythonx]) == :ok
     end
 
+    test "fails an iOS 16 device on the base iOS 17.0 deployment target" do
+      device = %Device{
+        platform: :ios,
+        serial: "OLD-IOS-SIM",
+        name: "iPhone SE (3rd generation)",
+        version: "iOS 16.4",
+        sdk_level: 16
+      }
+
+      assert {:error, [issue]} = SupportMatrix.check_device(device, [])
+      assert issue.feature == :base
+      assert issue.reason =~ "requires iOS >= 17; this device runs iOS 16."
+
+      # Pythonx's iOS floor is the base one: one refusal, not two.
+      assert {:error, [%{feature: :base}]} = SupportMatrix.check_device(device, [:pythonx])
+    end
+
+    test "an old 32-bit Android phone gets the base API refusal and Pythonx's ABI one" do
+      device = %Device{platform: :android, serial: "old", abi: "armeabi-v7a", sdk_level: 26}
+
+      assert {:error, [base, pythonx]} = SupportMatrix.check_device(device, [:pythonx])
+      assert base.feature == :base
+      assert base.reason =~ "requires Android API level >= 28; this device is at API 26."
+      refute base.reason =~ "32-bit"
+      assert pythonx.feature == :pythonx
+      assert pythonx.reason =~ "requires Android arm64-v8a or x86_64; this device is armeabi-v7a."
+    end
+
+    test "an ABI outside the base list gets the base refusal and Pythonx's narrower one" do
+      device = %Device{platform: :android, serial: "x86-emu", abi: "x86", sdk_level: 30}
+
+      assert {:error, [%{feature: :base} = base, %{feature: :pythonx} = pythonx]} =
+               SupportMatrix.check_device(device, [:pythonx])
+
+      assert base.reason =~ "requires Android arm64-v8a or x86_64 or armeabi-v7a"
+      assert pythonx.reason =~ "requires Android arm64-v8a or x86_64; this device is x86."
+    end
+
     test "missing abi/sdk on a device skips the check (don't false-positive)" do
-      # Older mob_dev installs may produce devices without the new fields.
-      # Better to silently let those through than to red-light a perfectly
-      # good arm64 phone because discovery didn't query the prop yet.
+      # Older mob_dev installs or LAN-only iOS discovery may produce devices
+      # without these fields. Better to silently let those through than to
+      # red-light a valid device because discovery didn't report the OS version.
       device = %Device{platform: :android, serial: "old"}
       assert SupportMatrix.check_device(device, [:pythonx]) == :ok
+
+      ios_lan = %Device{platform: :ios, serial: "10.0.0.120"}
+      assert SupportMatrix.check_device(ios_lan, []) == :ok
     end
   end
 
