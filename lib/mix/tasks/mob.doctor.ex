@@ -21,7 +21,8 @@ defmodule Mix.Tasks.Mob.Doctor do
        Info.plist ready for iPad and Split View (warning only), `url_schemes`
        valid
     3. **Build**   — Elixir deps fetched, project compiled, native build tools present,
-       installed plugins that ship NIFs but aren't activated
+       installed plugins that ship NIFs but aren't activated, Android
+       `targetSdk` against Google Play's requirement
     4. **OTP cache** — pre-built runtimes downloaded and structurally valid
     5. **Devices** — authorized Android devices and booted iOS simulators
 
@@ -770,7 +771,8 @@ defmodule Mix.Tasks.Mob.Doctor do
         check_gpu_view_surface(),
         check_app_lifecycle_hooks(),
         check_runtime_start(),
-        check_kotlin_gradle_plugin()
+        check_kotlin_gradle_plugin(),
+        check_target_sdk()
       ])
     else
       []
@@ -1097,6 +1099,44 @@ defmodule Mix.Tasks.Mob.Doctor do
        "android/build.gradle's buildscript dependencies (as mob_new's template " <>
        "does), plus compose-compiler-gradle-plugin at the same version if the " <>
        "app uses Compose."}
+  end
+
+  # ── Android targetSdk vs Google Play (MOB-619) ────────────────────────────
+  #
+  # Play rejects new apps and updates whose targetSdk is below its current
+  # requirement (36 since 2026-08-31, 37 from 2027-08-31). mob_new's template
+  # targeted 35 until MOB-619 moved it to 37; existing apps keep their own
+  # app/build.gradle, so this reports instead of patching.
+  defp check_target_sdk, do: __target_sdk_rows__(File.cwd!(), Date.utc_today())
+
+  @doc false
+  # The doctor rows for the Android app under `root` on `today`. Public for tests.
+  @spec __target_sdk_rows__(Path.t(), Date.t()) :: [tuple()]
+  def __target_sdk_rows__(root, today) do
+    case MobDev.TargetSdk.check(root, today) do
+      nil ->
+        []
+
+      {:below, path, target, required} ->
+        [
+          {:warn, "Android targetSdk (#{path})",
+           "targetSdk #{target}: Google Play has rejected new apps and updates below " <>
+             "API #{required.level} since #{required.since}",
+           "Move to mob_new's current template: targetSdk 37, compileSdk 37 with " <>
+             "compileSdkMinor 1, Compose BOM 2026.12.00 and Java 11. mob_new's CHANGELOG " <>
+             "(MOB-619) lists every Gradle edit; then retest on an Android 17 device, " <>
+             "since targetSdk 37 opts the app into Android 17's behaviour changes."}
+        ]
+
+      {:meets, path, target, nil} ->
+        [{:ok, "Android targetSdk (#{path})", "targetSdk #{target}", nil}]
+
+      {:meets, path, target, next} ->
+        [
+          {:ok, "Android targetSdk (#{path})",
+           "targetSdk #{target}; Google Play requires API #{next.level} from #{next.since}", nil}
+        ]
+    end
   end
 
   # ── Plugin build options ──────────────────────────────────────────────────────

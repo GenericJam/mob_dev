@@ -560,6 +560,36 @@ defmodule Mix.Tasks.Mob.DoctorTest do
     end
   end
 
+  describe "__target_sdk_rows__/2 (MOB-619)" do
+    @tag :tmp_dir
+    test "warns an app on the old template's targetSdk 35, naming Play's floor", %{
+      tmp_dir: root
+    } do
+      write!(
+        root,
+        "android/app/build.gradle",
+        "android {\n    compileSdk 35\n    targetSdk 35\n}\n"
+      )
+
+      assert [{:warn, "Android targetSdk (android/app/build.gradle)", problem, fix}] =
+               Mix.Tasks.Mob.Doctor.__target_sdk_rows__(root, ~D[2026-12-30])
+
+      assert problem =~ "targetSdk 35"
+      assert problem =~ "API 36 since 2026-08-31"
+      assert fix =~ "MOB-619"
+    end
+
+    @tag :tmp_dir
+    test "passes the current template, and is silent without an Android app", %{tmp_dir: root} do
+      assert Mix.Tasks.Mob.Doctor.__target_sdk_rows__(root, ~D[2026-12-30]) == []
+
+      write!(root, "android/app/build.gradle", "        targetSdk 37\n")
+
+      assert [{:ok, "Android targetSdk (android/app/build.gradle)", "targetSdk 37", nil}] =
+               Mix.Tasks.Mob.Doctor.__target_sdk_rows__(root, ~D[2026-12-30])
+    end
+  end
+
   defp write!(root, rel, content) do
     path = Path.join(root, rel)
     File.mkdir_p!(Path.dirname(path))
