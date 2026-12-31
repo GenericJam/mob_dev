@@ -10,6 +10,7 @@ defmodule Mix.Tasks.Mob.UninstallBundlePrefixTest do
   use ExUnit.Case, async: false
 
   alias Mix.Tasks.Mob.Uninstall
+  alias MobDev.Uninstaller
 
   @moduletag :tmp_dir
 
@@ -31,19 +32,21 @@ defmodule Mix.Tasks.Mob.UninstallBundlePrefixTest do
     {:ok, calls: calls}
   end
 
-  for prefix <- ["", "  "] do
-    test "--bundle-prefix #{inspect(prefix)} raises without touching a device", %{calls: calls} do
+  for flag <- [["--bundle-prefix", ""], ["--bundle-prefix", "  "], ["--bundle-prefix="]] do
+    test "#{inspect(flag)} raises without touching a device", %{calls: calls} do
       assert_raise Mix.Error, ~r/--bundle-prefix is empty/, fn ->
-        Uninstall.run([
-          "--all-apps",
-          "--all-devices",
-          "--yes",
-          "--bundle-prefix",
-          unquote(prefix)
-        ])
+        Uninstall.run(["--all-apps", "--all-devices", "--yes" | unquote(flag)])
       end
 
       refute File.exists?(calls)
     end
+  end
+
+  test "Uninstaller.plan/1 refuses a blank :bundle_prefix without touching a device",
+       %{calls: calls} do
+    assert {:error, :empty_bundle_prefix, _} =
+             Uninstaller.plan(all_apps: true, all_devices: true, bundle_prefix: " ")
+
+    refute File.exists?(calls)
   end
 end

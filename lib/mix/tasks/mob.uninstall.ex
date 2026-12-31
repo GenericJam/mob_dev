@@ -102,28 +102,8 @@ defmodule Mix.Tasks.Mob.Uninstall do
     end
   end
 
-  # An empty prefix matches every package (`pm list packages ""`, and every
-  # iOS bundle id starts with ""), so `--all-apps --bundle-prefix ""` would
-  # uninstall everything on the device (MOB-640). Refused before any device
-  # command runs.
-  defp validate_bundle_prefix!(nil), do: :ok
-
-  defp validate_bundle_prefix!(prefix) do
-    if String.trim(prefix) == "" do
-      Mix.raise(
-        "--bundle-prefix is empty: an empty prefix matches every app on the device, " <>
-          "so --all-apps would uninstall all of them. Pass a reverse-DNS prefix " <>
-          "(e.g. --bundle-prefix com.acme), or omit the flag to use " <>
-          "#{inspect(MobDev.Config.bundle_prefix())}."
-      )
-    end
-
-    :ok
-  end
-
   defp do_run(args) do
     {opts, _positional, _} = OptionParser.parse(args, strict: @switches, aliases: @aliases)
-    validate_bundle_prefix!(opts[:bundle_prefix])
     device_ids = Keyword.get_values(opts, :device)
 
     # Whether we are in a Mix project — NOT which id to use. Resolving that
@@ -151,6 +131,14 @@ defmodule Mix.Tasks.Mob.Uninstall do
     case Uninstaller.plan(uninstaller_opts) do
       {:ok, plan} ->
         confirm_and_run(plan, opts)
+
+      {:error, :empty_bundle_prefix, _} ->
+        Mix.raise(
+          "--bundle-prefix is empty: an empty prefix matches every app on the device, " <>
+            "so --all-apps would uninstall all of them. Pass a reverse-DNS prefix " <>
+            "(e.g. --bundle-prefix com.acme), or omit the flag to use " <>
+            "#{inspect(MobDev.Config.bundle_prefix())}."
+        )
 
       {:error, :all_claimed, _} ->
         Mix.shell().error(

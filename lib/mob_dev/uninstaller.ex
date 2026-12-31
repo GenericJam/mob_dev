@@ -58,7 +58,7 @@ defmodule MobDev.Uninstaller do
   @type plan :: [{Device.t(), [String.t()]}]
 
   @typedoc "Why `plan/1` couldn't build a matrix."
-  @type plan_error :: TaskTargets.selection_error()
+  @type plan_error :: TaskTargets.selection_error() | :empty_bundle_prefix
 
   @doc """
   Build the (devices × apps) plan without executing it.
@@ -76,17 +76,29 @@ defmodule MobDev.Uninstaller do
       devices connected, no `--device` or `--all-devices` flag.
     * `{:error, :no_matching_devices, %{requested: [...]}}` — the
       user passed `--device` IDs but none matched.
+    * `{:error, :empty_bundle_prefix, %{bundle_prefix: p}}` — `:bundle_prefix`
+      is empty or whitespace-only. Returned before any device command runs.
   """
   @spec plan(keyword()) :: {:ok, plan()} | {:error, plan_error(), map()}
   def plan(opts \\ []) do
-    all = list_all_devices(opts)
-    device_ids = opts[:device_ids] || []
+    # An empty prefix matches every package (`pm list packages ""`, and every
+    # iOS bundle id starts with ""), so `all_apps` would uninstall everything
+    # on the device (MOB-640).
+    if blank_bundle_prefix?(opts[:bundle_prefix]) do
+      {:error, :empty_bundle_prefix, %{bundle_prefix: opts[:bundle_prefix]}}
+    else
+      all = list_all_devices(opts)
+      device_ids = opts[:device_ids] || []
 
-    case TaskTargets.resolve(all, device_ids, opts) do
-      {:ok, selected} -> {:ok, build_plan(selected, opts)}
-      {:error, reason, context} -> {:error, reason, context}
+      case TaskTargets.resolve(all, device_ids, opts) do
+        {:ok, selected} -> {:ok, build_plan(selected, opts)}
+        {:error, reason, context} -> {:error, reason, context}
+      end
     end
   end
+
+  defp blank_bundle_prefix?(nil), do: false
+  defp blank_bundle_prefix?(prefix), do: String.trim(prefix) == ""
 
   @doc """
   Pick the target device set from `all` connected devices given the
