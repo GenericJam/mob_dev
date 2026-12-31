@@ -1,3 +1,12 @@
+## [Unreleased]
+
+### Fixed
+
+- **`mix mob.uninstall --bundle-prefix ""` no longer targets every app.** An
+  empty (or whitespace-only) prefix matches every installed package, so
+  `--all-apps --bundle-prefix ""` would have uninstalled everything on the
+  device. It now stops with an error before touching any device.
+
 ## [0.8.0] - 2026-12-31
 
 A minor release because it requires Elixir 1.20; an app on mob_dev
