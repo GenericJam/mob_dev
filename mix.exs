@@ -4,7 +4,7 @@ defmodule MobDev.MixProject do
   def project do
     [
       app: :mob_dev,
-      version: "0.7.47",
+      version: "0.8.0",
       elixir: "~> 1.20",
       description: "Development tooling for the Mob mobile framework",
       source_url: "https://github.com/genericjam/mob_dev",
@@ -74,6 +74,9 @@ defmodule MobDev.MixProject do
       # Before this, mob_dev had its own copy of the normalization logic,
       # kept in sync with mob core's copy only by convention — see MOB_FONTS.md.
       #
+      # 0.10: mob and mob_dev both require Elixir 1.20 from these releases on,
+      # and Hex resolution keeps an app's mob and mob_dev in step, so a
+      # mob_dev 0.8 app never resolves a 0.9 mob built for Elixir 1.19.
       # >= 0.9.49: the generated MobRuntime calls mob's per-process native start
       # and the adopted LiveView entry point calls Mob.App.mark_ready/0, both new
       # in 0.9.49 (MOB-638).
@@ -83,7 +86,7 @@ defmodule MobDev.MixProject do
       # Android NIF calls std.fmt.bufPrintZ, which 0.17.0 removed), and 0.9.25
       # for the OTP runtime this mob_dev downloads (d199a49a, erts-17.1.1;
       # MOB-493). Hex resolution keeps an app's mob and mob_dev in step.
-      {:mob, "~> 0.9.49", runtime: false},
+      {:mob, "~> 0.10.0", runtime: false},
       {:eqrcode, "~> 0.2"},
       {:jason, "~> 1.4"},
       {:mix_audit, "~> 2.1", runtime: false},

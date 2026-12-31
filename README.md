@@ -14,7 +14,7 @@ Add to your project's `mix.exs` (dev only):
 ```elixir
 def deps do
   [
-    {:mob_dev, "~> 0.2", only: :dev}
+    {:mob_dev, "~> 0.8", only: :dev, runtime: false}
   ]
 end
 ```

@@ -1,7 +1,13 @@
-## [Unreleased]
+## [0.8.0] - 2026-12-31
+
+A minor release because it requires Elixir 1.20; an app on mob_dev
+`~> 0.7.47` stays on 0.7.x. Upgrade together with mob:
+`{:mob, "~> 0.10.0"}` and `{:mob_dev, "~> 0.8.0", only: :dev, runtime: false}`.
 
 ### Changed
 
+- **Requires mob 0.10** (`~> 0.10.0`, was `~> 0.9.49`), which also requires
+  Elixir 1.20.
 - **Requires Elixir 1.20 or later.** The phone runs your build machine's
   Elixir standard library (`mix mob.install` copies it into the app) on the
   device runtime's OTP 29, and Elixir 1.19 supports only OTP 26–28. `mix

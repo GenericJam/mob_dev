@@ -367,8 +367,8 @@ defmodule MobDev.Adopt.Generator do
 
       {mob_dep, mob_dev_dep, mob_dir}
     else
-      mob_dep = ~s({:mob,     "~> 0.7"})
-      mob_dev_dep = ~s({:mob_dev, "~> 0.6", only: :dev, runtime: false})
+      mob_dep = ~s({:mob,     "~> 0.10"})
+      mob_dev_dep = ~s({:mob_dev, "~> 0.8", only: :dev, runtime: false})
 
       {mob_dep, mob_dev_dep, nil}
     end

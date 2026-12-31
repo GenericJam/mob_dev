@@ -4,8 +4,8 @@ defmodule Mix.Tasks.Mob.Adopt.Deps do
   @moduledoc """
   Adds Mob's two deps to the host project's `mix.exs`:
 
-  - `{:mob, "~> 0.7"}` — the framework, used at runtime.
-  - `{:mob_dev, "~> 0.6", only: :dev, runtime: false}` — build/deploy
+  - `{:mob, "~> 0.10"}` — the framework, used at runtime.
+  - `{:mob_dev, "~> 0.8", only: :dev, runtime: false}` — build/deploy
     Mix tasks. Dev-only.
 
   ## Options
