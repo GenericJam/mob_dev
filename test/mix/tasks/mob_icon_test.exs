@@ -12,8 +12,11 @@ defmodule Mix.Tasks.Mob.IconTest do
     File.write!(Path.join(tmp, "mix.exs"), "")
     Image.new!(64, 64, color: :red) |> Image.write!(Path.join(tmp, "source.png"))
 
+    shape = Image.new!(32, 32, color: :black) |> Image.add_alpha!(255)
+
     Image.new!(64, 64, color: :black)
-    |> Image.add_alpha!(128)
+    |> Image.add_alpha!(0)
+    |> Image.compose!(shape, x: 16, y: 16)
     |> Image.write!(Path.join(tmp, "mono.png"))
 
     on_exit(fn -> File.rm_rf!(tmp) end)
@@ -50,7 +53,7 @@ defmodule Mix.Tasks.Mob.IconTest do
     File.write!(icon, "mine")
 
     # source.png has no alpha channel.
-    assert_raise Mix.Error, ~r/no transparency/, fn ->
+    assert_raise Mix.Error, ~r/no fully transparent background/, fn ->
       run(tmp, ~w(--source source.png --adaptive --monochrome source.png))
     end
 

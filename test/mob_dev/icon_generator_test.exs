@@ -506,7 +506,7 @@ defmodule MobDev.IconGeneratorTest do
     test "a refused :monochrome image writes nothing", %{tmp: tmp} do
       opaque = write_test_png(tmp)
 
-      assert_raise Mix.Error, ~r/no transparency/, fn ->
+      assert_raise Mix.Error, ~r/no fully transparent background/, fn ->
         IconGenerator.generate_adaptive(opaque, tmp, monochrome: opaque)
       end
 
@@ -528,16 +528,26 @@ defmodule MobDev.IconGeneratorTest do
       Image.new!(width, height, color: :black) |> Image.add_alpha!(alpha) |> Image.write!(path)
     end
 
-    test "accepts a partly transparent square", %{path: path} do
-      write_alpha(path, 128)
+    test "accepts a faint shape on a transparent background", %{path: path} do
+      shape = Image.new!(32, 32, color: :black) |> Image.add_alpha!(128)
+      ground = Image.new!(64, 64, color: :black) |> Image.add_alpha!(0)
+      ground |> Image.compose!(shape, x: 16, y: 16) |> Image.write!(path)
       assert :ok = IconGenerator.check_monochrome!(path)
+    end
+
+    test "refuses a half-transparent square, which has no background", %{path: path} do
+      write_alpha(path, 128)
+
+      assert_raise Mix.Error, ~r/no fully transparent background/, fn ->
+        IconGenerator.check_monochrome!(path)
+      end
     end
 
     test "refuses an alpha channel that is opaque everywhere", %{path: path} do
       write_alpha(path, 255)
       assert Image.has_alpha?(Image.open!(path))
 
-      assert_raise Mix.Error, ~r/no transparency/, fn ->
+      assert_raise Mix.Error, ~r/no fully transparent background/, fn ->
         IconGenerator.check_monochrome!(path)
       end
     end

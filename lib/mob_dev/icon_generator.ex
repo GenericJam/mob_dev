@@ -235,10 +235,15 @@ defmodule MobDev.IconGenerator do
         _ -> extract_background_color(source)
       end
 
-    write_adaptive_layer(source, output_dir, "ic_launcher_foreground.png")
+    foreground = render_adaptive_layer(source, "ic_launcher_foreground.png")
     # From the path, not an opened image: an SVG is then drawn at each size
     # instead of being enlarged from its own, often 24x24.
-    if monochrome, do: write_adaptive_layer(monochrome, output_dir, "ic_launcher_monochrome.png")
+    themed =
+      if monochrome, do: render_adaptive_layer(monochrome, "ic_launcher_monochrome.png"), else: []
+
+    # Every image is drawn by now, so one that can't be leaves the project's
+    # icons as they were.
+    Enum.each(foreground ++ themed, &write_res_file(output_dir, &1))
     write_adaptive_xml(output_dir, monochrome: monochrome != nil)
     write_background_color(output_dir, bg_hex)
     :ok
@@ -247,8 +252,9 @@ defmodule MobDev.IconGenerator do
   @doc """
   Raises `Mix.Error` unless the image at `path` can be the adaptive icon's
   `<monochrome>` layer. The launcher draws that layer from its alpha alone, so
-  the image must be square and have both a shape and transparency around it: an
-  opaque one would show as a filled square, an empty one as nothing.
+  the image must be square and have both a shape and some fully transparent
+  background: one that covers the whole square, even faintly, would show as a
+  filled square, an empty one as nothing.
   """
   @spec check_monochrome!(path :: String.t()) :: :ok
   def check_monochrome!(path) do
@@ -270,10 +276,10 @@ defmodule MobDev.IconGenerator do
       {:ok, :partial} ->
         :ok
 
-      {:ok, :opaque} ->
+      {:ok, :full} ->
         Mix.raise(
-          "#{path} has no transparency. Android draws the monochrome layer from its alpha " <>
-            "alone, so it would show as a filled square. Use a shape on a transparent background."
+          "#{path} has no fully transparent background. Android draws the monochrome layer " <>
+            "from its alpha alone, so it would show as a filled square."
         )
 
       {:ok, :empty} ->
@@ -455,29 +461,31 @@ defmodule MobDev.IconGenerator do
   # Reads every pixel, so a truncated file fails here too.
   defp alpha_coverage(image) do
     if Image.has_alpha?(image) do
-      opaque = if Image.band_format(image) == {:u, 16}, do: 65_535, else: 255
-
       with {:ok, alpha} <- Operation.extract_band(image, Image.bands(image) - 1),
            {:ok, {min, _}} <- Operation.min(alpha),
            {:ok, {max, _}} <- Operation.max(alpha) do
         cond do
-          min >= opaque -> {:ok, :opaque}
           max == 0 -> {:ok, :empty}
+          min > 0 -> {:ok, :full}
           true -> {:ok, :partial}
         end
       end
     else
-      {:ok, :opaque}
+      {:ok, :full}
     end
   end
 
-  defp write_adaptive_layer(source, output_dir, filename) do
-    Enum.each(@adaptive_sizes, fn {bucket, px} ->
-      dest_dir = Path.join([output_dir, "android", "app", "src", "main", "res", bucket])
-      File.mkdir_p!(dest_dir)
-      dest = Path.join(dest_dir, filename)
-      source |> Image.thumbnail!(px) |> Image.write!(dest)
+  defp render_adaptive_layer(source, filename) do
+    Enum.map(@adaptive_sizes, fn {bucket, px} ->
+      png = source |> Image.thumbnail!(px) |> Image.write!(:memory, suffix: ".png")
+      {Path.join(bucket, filename), png}
     end)
+  end
+
+  defp write_res_file(output_dir, {path, content}) do
+    dest = Path.join([output_dir, "android", "app", "src", "main", "res", path])
+    File.mkdir_p!(Path.dirname(dest))
+    File.write!(dest, content)
   end
 
   defp write_adaptive_xml(output_dir, opts) do

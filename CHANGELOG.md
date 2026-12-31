@@ -27,8 +27,9 @@
   transparent background, in any format `--source` takes, writes
   `ic_launcher_monochrome.png` for every density and names it in
   `ic_launcher.xml` and `ic_launcher_round.xml`. An image that isn't square,
-  is fully opaque (it would show as a filled square) or is empty is refused
-  before any icon is written. Pass it on every `--adaptive` run; without the
+  has no fully transparent background (it would show as a filled square) or is
+  empty is refused before any icon is written, and nothing is written until
+  every layer has been drawn. Pass it on every `--adaptive` run; without the
   option the output is unchanged.
 
 ## [0.7.47] - 2026-12-30
