@@ -217,7 +217,8 @@ defmodule MobDev.DeployerTest do
 
       assert :absent = Deployer.parse_ios_versions_listing(missing)
 
-      no_device = ~s({"error": {"code": 1000, "domain": "com.apple.dt.CoreDeviceError",
+      no_device =
+        ~s({"error": {"code": 1000, "domain": "com.apple.dt.CoreDeviceError",
         "userInfo": {"NSLocalizedDescription": {"string": "The specified device was not found."}}},
         "info": {"outcome": "failed"}})
 
@@ -230,7 +231,8 @@ defmodule MobDev.DeployerTest do
     # Captured from devicectl 699.4 (Xcode 27.3) against an iPhone on iOS 27,
     # listing <app>.versions/ on a fresh install (MOB-637).
     test "devicectl 699's CoreDeviceError 7001 over 'no such file' is absent" do
-      missing = ~s({"error": {"code": 7001, "domain": "com.apple.dt.CoreDeviceError",
+      missing =
+        ~s({"error": {"code": 7001, "domain": "com.apple.dt.CoreDeviceError",
         "userInfo": {
           "NSLocalizedDescription": {"string": "The system failed to get a list of files on the remote device."},
           "NSFilePath": {"string": "Documents/otp/lnpfix.versions"},
@@ -241,7 +243,8 @@ defmodule MobDev.DeployerTest do
       assert :absent = Deployer.parse_ios_versions_listing(missing)
 
       # 7001 for any other underlying reason is still an error.
-      denied = ~s({"error": {"code": 7001, "domain": "com.apple.dt.CoreDeviceError",
+      denied =
+        ~s({"error": {"code": 7001, "domain": "com.apple.dt.CoreDeviceError",
         "userInfo": {
           "NSLocalizedDescription": {"string": "The system failed to get a list of files on the remote device."},
           "NSUnderlyingError": {"error": {"code": 257, "domain": "NSCocoaErrorDomain"}}}},

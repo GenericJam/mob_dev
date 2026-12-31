@@ -153,13 +153,15 @@ defmodule MobDev.AppConfigTest do
 
       assert [
                {:my_app, :callback, fun_reason},
-               {:my_app, :pattern, _},
+               {:my_app, :pattern, regex_reason},
                {:my_app, :nested, _},
                {:only_bad, :handler, _}
              ] =
                skipped
 
       assert fun_reason =~ "anonymous function"
+      # Dropped on every OTP: on OTP 27 a compiled regex holds no reference.
+      assert regex_reason == "it contains a compiled regex (store the source string)"
     end
 
     test "no config file is an empty config", %{tmp_dir: dir} do

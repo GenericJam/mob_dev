@@ -6,8 +6,8 @@ Development tooling for [Mob](https://hexdocs.pm/mob) — the BEAM-on-device mob
 
 ## Installation
 
-Requires Elixir 1.20 or later, on OTP 29 to match the phone (`mix mob.doctor`
-checks both).
+Requires Elixir 1.20 or later (it needs OTP 27+); use OTP 29 to match the
+phone. `mix mob.doctor` checks both.
 
 Add to your project's `mix.exs` (dev only):
 

@@ -48,7 +48,8 @@ defmodule Mix.Tasks.Mob.AdaptivePropertyTest do
   end
 
   defp action?(action)
-       when action in [:state, :fold, :unfold, :half_open, :reset_size, :keyboard], do: true
+       when action in [:state, :fold, :unfold, :half_open, :reset_size, :keyboard],
+       do: true
 
   defp action?({:rotate, degrees}), do: degrees in [0, 90, 180, 270, :auto]
 

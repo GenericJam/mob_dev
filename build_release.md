@@ -510,9 +510,10 @@ hash with the versions baked into the new tarballs:
   active_hash: "<new-hash>",
   bundles: %{
     "<new-hash>" => %{
-      erts: "16.3",            # erts-* directory in the tarball
-      otp_release: "28",
-      elixir: "1.19.5",
+      erts: "17.1.1",          # erts-* directory in the tarball
+      otp_release: "29",       # mix mob.doctor's device OTP (minimum Elixir)
+      otp_version: "29.1.2",   # required for the active bundle
+      elixir: "1.20.5",
       openssl: "3.4.0",        # `strings libcrypto.a | grep '^OpenSSL'`
       exqlite_beam: "0.36.0",
       openssl_release_date: "2024-10-22"

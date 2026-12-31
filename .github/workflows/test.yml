@@ -29,13 +29,14 @@ jobs:
             otp: '27'
             experimental: false
             compile_flags: --warnings-as-errors
-          # Matches the device runtime (OTP 29).
+          # Matches the device runtime (OTP 29.1.2).
           - elixir: '1.20.5'
-            otp: '29'
+            otp: '29.1.2'
             experimental: false
             compile_flags: --warnings-as-errors
           # Next Elixir's release candidate. Its new type warnings must not
           # stop the suite from running here, so no --warnings-as-errors.
+          # setup-beam resolves '1.21.0-rc.0' to v1.21.0-rc.0-otp-29.
           - elixir: '1.21.0-rc.0'
             otp: '29'
             experimental: true
@@ -215,7 +216,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           elixir-version: '1.20.5'
-          otp-version: '29'
+          otp-version: '29.1.2'
 
       - name: Cache deps + _build (reuse test job's key)
         uses: actions/cache@v4
@@ -223,8 +224,8 @@ jobs:
           path: |
             deps
             _build
-          key: mix-${{ runner.os }}-1.20.5-29-${{ hashFiles('**/mix.lock') }}
-          restore-keys: mix-${{ runner.os }}-1.20.5-29-
+          key: mix-${{ runner.os }}-1.20.5-29.1.2-${{ hashFiles('**/mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-1.20.5-29.1.2-
 
       - run: mix deps.get
       - run: mix deps.compile

@@ -6,6 +6,9 @@
 # fingerprints `otp-*-{hash}/` in the runtime cache (`$MOB_CACHE_DIR`,
 # default `~/.mob/cache`) against the bundle entry for this hash and
 # raises if they disagree. The active bundle must record `:otp_version`.
+# The bundle for `@otp_hash` also sets the device OTP major that
+# `mix mob.doctor` checks the build machine's Elixir against
+# (`:otp_release`).
 #
 # When updating:
 #

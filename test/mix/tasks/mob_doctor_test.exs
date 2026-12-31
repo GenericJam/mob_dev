@@ -1,33 +1,60 @@
 defmodule Mix.Tasks.Mob.DoctorTest do
   use ExUnit.Case, async: true
 
-  describe "__elixir_check_result__/1 (MOB-596)" do
-    test "fails Elixir 1.19.x: it does not support the device runtime's OTP 29" do
-      assert MobDev.OtpDownloader.otp_major() == 29
+  alias Mix.Tasks.Mob.Doctor
 
-      assert {:fail, "Elixir", detail, fix} =
-               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.19.5")
+  describe "__elixir_check_result__/2 (MOB-596)" do
+    test "the pinned device runtime is OTP 29, whose first supporting Elixir matches mix.exs" do
+      device_otp = MobDev.OtpDownloader.otp_major()
+      assert device_otp == 29
+
+      min = Doctor.__min_elixir__(device_otp)
+      assert min == "1.20.0"
+      assert Version.match?(min, Mix.Project.config()[:elixir])
+      refute Version.match?("1.19.5", Mix.Project.config()[:elixir])
+    end
+
+    test "fails Elixir 1.19.x: it does not support the device runtime's OTP 29" do
+      assert {:fail, "Elixir", detail, fix} = Doctor.__elixir_check_result__("1.19.5", 29)
 
       assert detail =~ "1.19.5"
       assert detail =~ "OTP 29"
       assert detail =~ "1.20.0"
-      assert fix =~ "mise use elixir@1.20"
-      refute Version.match?("1.19.5", Mix.Project.config()[:elixir])
+      assert fix =~ "mise use elixir@1.20 erlang@29"
     end
 
     test "fails Elixir 1.18.x" do
-      assert {:fail, "Elixir", detail, _fix} =
-               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.18.4")
-
+      assert {:fail, "Elixir", detail, _fix} = Doctor.__elixir_check_result__("1.18.4", 29)
       assert detail =~ "1.18.4"
     end
 
     test "accepts Elixir 1.20.0 and later, release candidates of later minors included" do
       for vsn <- ["1.20.0", "1.20.5", "1.21.0-rc.0"] do
-        assert {:ok, "Elixir", ^vsn, nil} = Mix.Tasks.Mob.Doctor.__elixir_check_result__(vsn)
+        assert {:ok, "Elixir", ^vsn, nil} = Doctor.__elixir_check_result__(vsn, 29)
       end
+    end
 
-      assert Version.match?("1.20.0", Mix.Project.config()[:elixir])
+    test "a device OTP major with no known supporting Elixir raises instead of passing" do
+      assert_raise KeyError, fn -> Doctor.__elixir_check_result__("1.20.5", 30) end
+    end
+  end
+
+  describe "__otp_check_result__/2" do
+    test "fails OTP 26: Elixir 1.20 needs OTP 27" do
+      assert {:fail, "OTP", detail, fix} = Doctor.__otp_check_result__("26", 29)
+      assert detail =~ "OTP 27 or later required"
+      assert fix =~ "erlang@29"
+    end
+
+    test "warns OTP 27 and 28: older than the device runtime's OTP 29" do
+      for otp <- ["27", "28"] do
+        assert {:warn, "OTP", detail, _fix} = Doctor.__otp_check_result__(otp, 29)
+        assert detail =~ "OTP 29 recommended"
+      end
+    end
+
+    test "accepts the device runtime's OTP" do
+      assert {:ok, "OTP", "29 " <> _erts, nil} = Doctor.__otp_check_result__("29", 29)
     end
   end
 
