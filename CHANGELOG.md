@@ -19,6 +19,18 @@
   the source on every match; on OTP 28+ it was dropped. It is now skipped
   with the same warning everywhere: store the source string instead.
 
+### Added
+
+- **`mix mob.icon --adaptive --monochrome PATH` writes a themed icon.** The
+  adaptive icon had no `<monochrome>` layer, so Android 13's themed icons
+  couldn't recolour it. The option takes a square image, a shape on a
+  transparent background, in any format `--source` takes, writes
+  `ic_launcher_monochrome.png` for every density and names it in
+  `ic_launcher.xml` and `ic_launcher_round.xml`. An image that isn't square,
+  is fully opaque (it would show as a filled square) or is empty is refused
+  before any icon is written. Pass it on every `--adaptive` run; without the
+  option the output is unchanged.
+
 ## [0.7.47] - 2026-12-30
 
 ### Added

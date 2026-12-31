@@ -292,6 +292,19 @@ defmodule MobDev.IconGeneratorTest do
     test "references the background colour resource" do
       assert IconGenerator.adaptive_icon_xml() =~ "@color/ic_launcher_background"
     end
+
+    test "has a monochrome layer only when asked for" do
+      refute IconGenerator.adaptive_icon_xml() =~ "monochrome"
+
+      assert IconGenerator.adaptive_icon_xml(monochrome: true) == """
+             <?xml version="1.0" encoding="utf-8"?>
+             <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+                 <background android:drawable="@color/ic_launcher_background"/>
+                 <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+                 <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
+             </adaptive-icon>
+             """
+    end
   end
 
   # ── background_color_xml/1 ───────────────────────────────────────────────────
@@ -428,6 +441,129 @@ defmodule MobDev.IconGeneratorTest do
       content = File.read!(path)
       # Image used a uniform colour, so the extracted hex should match it.
       assert content =~ "#E8B53C"
+    end
+
+    test "without :monochrome the output has no trace of the layer", %{tmp: tmp} do
+      IconGenerator.generate_adaptive(write_test_png(tmp), tmp)
+      res = Path.join(tmp, "android/app/src/main/res")
+
+      assert Path.wildcard(Path.join(res, "**/*monochrome*")) == []
+
+      for xml <- ~w(ic_launcher.xml ic_launcher_round.xml) do
+        assert File.read!(Path.join([res, "mipmap-anydpi-v26", xml])) ==
+                 IconGenerator.adaptive_icon_xml()
+      end
+    end
+
+    test ":monochrome takes an SVG and writes the layer for every density", %{tmp: tmp} do
+      svg = Path.join(tmp, "mono.svg")
+
+      File.write!(svg, """
+      <svg xmlns="http://www.w3.org/2000/svg" width="108" height="108">
+        <rect x="34" y="34" width="40" height="40"/>
+      </svg>
+      """)
+
+      IconGenerator.generate_adaptive(write_test_png(tmp), tmp, monochrome: svg)
+      res = Path.join(tmp, "android/app/src/main/res")
+
+      for {bucket, px} <- IconGenerator.adaptive_sizes() do
+        img = Image.open!(Path.join([res, bucket, "ic_launcher_monochrome.png"]))
+        assert {Image.width(img), Image.height(img)} == {px, px}
+        # The shape in the middle, nothing round it: the launcher reads alpha.
+        assert List.last(Image.get_pixel!(img, div(px, 2), div(px, 2))) == 255
+        assert List.last(Image.get_pixel!(img, 2, 2)) == 0
+      end
+
+      for xml <- ~w(ic_launcher.xml ic_launcher_round.xml) do
+        assert File.read!(Path.join([res, "mipmap-anydpi-v26", xml])) =~
+                 ~s(<monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>)
+      end
+    end
+
+    test "a small SVG is drawn at each size, not enlarged", %{tmp: tmp} do
+      svg = Path.join(tmp, "small.svg")
+
+      File.write!(svg, """
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+        <rect x="6" y="6" width="12" height="12"/>
+      </svg>
+      """)
+
+      IconGenerator.generate_adaptive(write_test_png(tmp), tmp, monochrome: svg)
+
+      img =
+        Image.open!(
+          Path.join(tmp, "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_monochrome.png")
+        )
+
+      # The shape's left edge is at 432 * 6 / 24 = 108; enlarging blurs it
+      # over some 18 px.
+      assert List.last(Image.get_pixel!(img, 105, 216)) == 0
+      assert List.last(Image.get_pixel!(img, 110, 216)) == 255
+    end
+
+    test "a refused :monochrome image writes nothing", %{tmp: tmp} do
+      opaque = write_test_png(tmp)
+
+      assert_raise Mix.Error, ~r/no transparency/, fn ->
+        IconGenerator.generate_adaptive(opaque, tmp, monochrome: opaque)
+      end
+
+      refute File.exists?(Path.join(tmp, "android"))
+    end
+  end
+
+  # ── check_monochrome!/1 ──────────────────────────────────────────────────────
+
+  describe "check_monochrome!/1" do
+    setup do
+      tmp = Path.join(System.tmp_dir!(), "icon_mono_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(tmp)
+      on_exit(fn -> File.rm_rf!(tmp) end)
+      {:ok, path: Path.join(tmp, "mono.png")}
+    end
+
+    defp write_alpha(path, alpha, width \\ 64, height \\ 64) do
+      Image.new!(width, height, color: :black) |> Image.add_alpha!(alpha) |> Image.write!(path)
+    end
+
+    test "accepts a partly transparent square", %{path: path} do
+      write_alpha(path, 128)
+      assert :ok = IconGenerator.check_monochrome!(path)
+    end
+
+    test "refuses an alpha channel that is opaque everywhere", %{path: path} do
+      write_alpha(path, 255)
+      assert Image.has_alpha?(Image.open!(path))
+
+      assert_raise Mix.Error, ~r/no transparency/, fn ->
+        IconGenerator.check_monochrome!(path)
+      end
+    end
+
+    test "refuses a fully transparent image", %{path: path} do
+      write_alpha(path, 0)
+
+      assert_raise Mix.Error, ~r/fully transparent/, fn ->
+        IconGenerator.check_monochrome!(path)
+      end
+    end
+
+    test "refuses a non-square image, naming its size", %{path: path} do
+      write_alpha(path, 128, 64, 32)
+
+      assert_raise Mix.Error, ~r/is 64x32\. .*must be square/, fn ->
+        IconGenerator.check_monochrome!(path)
+      end
+    end
+
+    test "refuses a file that isn't an image", %{path: path} do
+      File.write!(path, "not an image")
+
+      assert_raise Mix.Error, ~r/Could not read the monochrome image/, fn ->
+        IconGenerator.check_monochrome!(path)
+      end
     end
   end
 

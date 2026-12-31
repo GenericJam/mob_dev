@@ -868,7 +868,7 @@ rename — users have muscle memory by now.
 - `lib/mix/tasks/mob.devices.ex` — `mix mob.devices`
 - `lib/mix/tasks/mob.insider.ex` — `mix mob.insider` (thin shell); `lib/mob_dev/insider.ex` — `MobDev.Insider`, its pure kernel (arg split, node selection, `insider-lab` command, printed text)
 - `lib/mob_dev/icon_generator.ex` — robot avatar generation + platform icon resizing
-- `lib/mix/tasks/mob.icon.ex` — `mix mob.icon [--source PATH]`
+- `lib/mix/tasks/mob.icon.ex` — `mix mob.icon [--source PATH] [--adaptive [--monochrome PATH]]`
 - `lib/mix/tasks/mob/adopt.ex` — `mix mob.adopt` orchestrator (install Mob into an existing Phoenix project)
 - `lib/mix/tasks/mob/adopt/` — the adopt sub-installers (`deps`, `bridge`, `screen`, `mob_app`, `mob_exs`, `native[/android,/ios]`, `finalize`)
 - `lib/mob_dev/adopt_guard.ex` — `MobDev.AdoptGuard`, the pre-1.0 detect-and-refuse for `mob.adopt`
