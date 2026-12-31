@@ -44,7 +44,9 @@ defmodule Mix.Tasks.Mob.Uninstall do
       `bundle_prefix` (defaults to `MOB_BUNDLE_PREFIX` env or
       `com.example`). Useful for clearing stale test apps in one shot.
     * `--bundle-prefix <prefix>` — Override the prefix used by
-      `--all-apps`. Defaults to `MobDev.Config.bundle_prefix/0`.
+      `--all-apps`. Defaults to `MobDev.Config.bundle_prefix/0`. An
+      empty or whitespace-only prefix is an error: it would match every
+      app on the device.
     * `--yes` — Skip the y/N confirmation prompt. The prompt is skipped
       automatically when targeting exactly one app on exactly one
       device (low blast radius).
@@ -129,6 +131,14 @@ defmodule Mix.Tasks.Mob.Uninstall do
     case Uninstaller.plan(uninstaller_opts) do
       {:ok, plan} ->
         confirm_and_run(plan, opts)
+
+      {:error, :empty_bundle_prefix, _} ->
+        Mix.raise(
+          "--bundle-prefix is empty: an empty prefix matches every app on the device, " <>
+            "so --all-apps would uninstall all of them. Pass a reverse-DNS prefix " <>
+            "(e.g. --bundle-prefix com.acme), or omit the flag to use " <>
+            "#{inspect(MobDev.Config.bundle_prefix())}."
+        )
 
       {:error, :all_claimed, _} ->
         Mix.shell().error(
