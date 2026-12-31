@@ -1,7 +1,7 @@
 defmodule MobDev.IconGenerator do
   # Image and Avatarz are optional deps — only needed for custom/random icon generation.
   # When they're absent we fall back to the bundled pre-built mob_logo PNGs.
-  @compile {:no_warn_undefined, [Image, Avatarz, Avatarz.Sets.Robot]}
+  @compile {:no_warn_undefined, [Image, Avatarz, Avatarz.Sets.Robot, Vix.Vips.Operation]}
 
   @moduledoc """
   Generates app icons for Android and iOS from either a random robot avatar
@@ -43,6 +43,8 @@ defmodule MobDev.IconGenerator do
     | iPad Pro App 2x           | 167  |
     | App Store                 |1024  |
   """
+
+  alias Vix.Vips.Operation
 
   @mob_logo_dir :code.priv_dir(:mob_dev) |> Path.join("mob_logo")
 
@@ -207,23 +209,24 @@ defmodule MobDev.IconGenerator do
     - `mipmap-<bucket>/ic_launcher_foreground.png` at the adaptive icon
       canvas size for each density bucket
     - `values/ic_launcher_background.xml` defining the background color
+    - with `:monochrome`, `mipmap-<bucket>/ic_launcher_monochrome.png` at the
+      same sizes, referenced from both XML files as the `<monochrome>` layer
 
   ## Options
     * `:background_color` — hex string like `"#E8B53C"`. If absent, sampled
       from the source image at top-centre (10% from the top).
+    * `:monochrome` — path of the image for Android 13's themed icons, checked
+      by `check_monochrome!/1` before anything is written. Without it the XML
+      files have no such layer, whatever an earlier run wrote.
 
   Legacy `ic_launcher.png`/`ic_launcher_round.png` are written separately
   by `generate_from_source/2` for older Android versions.
   """
   @spec generate_adaptive(source_path :: String.t(), output_dir :: String.t(), keyword()) :: :ok
   def generate_adaptive(source_path, output_dir, opts \\ []) do
-    unless image_available?() do
-      Mix.raise("""
-      The `image` dependency is required to generate adaptive Android icons.
-      Add `{:image, "~> 0.54"}` to your deps and run `mix deps.get`.
-      """)
-    end
-
+    require_image_for_adaptive!()
+    monochrome = opts[:monochrome]
+    if monochrome, do: check_monochrome!(monochrome)
     source = Image.open!(source_path)
 
     bg_hex =
@@ -232,26 +235,82 @@ defmodule MobDev.IconGenerator do
         _ -> extract_background_color(source)
       end
 
-    write_adaptive_foregrounds(source, output_dir)
-    write_adaptive_xml(output_dir)
+    foreground = render_adaptive_layer(source, "ic_launcher_foreground.png")
+    # From the path, not an opened image: an SVG is then drawn at each size
+    # instead of being enlarged from its own, often 24x24.
+    themed =
+      if monochrome, do: render_adaptive_layer(monochrome, "ic_launcher_monochrome.png"), else: []
+
+    # Every image is drawn by now, so one that can't be leaves the project's
+    # icons as they were.
+    Enum.each(foreground ++ themed, &write_res_file(output_dir, &1))
+    write_adaptive_xml(output_dir, monochrome: monochrome != nil)
     write_background_color(output_dir, bg_hex)
     :ok
+  end
+
+  @doc """
+  Raises `Mix.Error` unless the image at `path` can be the adaptive icon's
+  `<monochrome>` layer. The launcher draws that layer from its alpha alone, so
+  the image must be square and have both a shape and some fully transparent
+  background: one that covers the whole square, even faintly, would show as a
+  filled square, an empty one as nothing.
+  """
+  @spec check_monochrome!(path :: String.t()) :: :ok
+  def check_monochrome!(path) do
+    require_image_for_adaptive!()
+
+    image =
+      case Image.open(path) do
+        {:ok, image} -> image
+        {:error, reason} -> raise_unreadable!(path, reason)
+      end
+
+    {width, height} = {Image.width(image), Image.height(image)}
+
+    if width != height do
+      Mix.raise("#{path} is #{width}x#{height}. The monochrome layer must be square.")
+    end
+
+    case alpha_coverage(image) do
+      {:ok, :partial} ->
+        :ok
+
+      {:ok, :full} ->
+        Mix.raise(
+          "#{path} has no fully transparent background. Android draws the monochrome layer " <>
+            "from its alpha alone, so it would show as a filled square."
+        )
+
+      {:ok, :empty} ->
+        Mix.raise("#{path} is fully transparent, so the monochrome layer would show nothing.")
+
+      {:error, reason} ->
+        raise_unreadable!(path, reason)
+    end
   end
 
   @doc """
   Returns the XML body for `mipmap-anydpi-v26/ic_launcher.xml`.
 
   Uses `@mipmap/ic_launcher_foreground` for the foreground and
-  `@color/ic_launcher_background` for the background.
+  `@color/ic_launcher_background` for the background. With
+  `monochrome: true` it also names `@mipmap/ic_launcher_monochrome` as the
+  themed-icon layer.
   """
-  @spec adaptive_icon_xml() :: String.t()
-  def adaptive_icon_xml do
+  @spec adaptive_icon_xml(keyword()) :: String.t()
+  def adaptive_icon_xml(opts \\ []) do
+    monochrome =
+      if opts[:monochrome],
+        do: ~s(    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>\n),
+        else: ""
+
     """
     <?xml version="1.0" encoding="utf-8"?>
     <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
         <background android:drawable="@color/ic_launcher_background"/>
         <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
-    </adaptive-icon>
+    #{monochrome}</adaptive-icon>
     """
   end
 
@@ -386,19 +445,53 @@ defmodule MobDev.IconGenerator do
     write_ios_contents_json(dest_dir)
   end
 
-  defp write_adaptive_foregrounds(source, output_dir) do
-    Enum.each(@adaptive_sizes, fn {bucket, px} ->
-      dest_dir = Path.join([output_dir, "android", "app", "src", "main", "res", bucket])
-      File.mkdir_p!(dest_dir)
-      dest = Path.join(dest_dir, "ic_launcher_foreground.png")
-      source |> Image.thumbnail!(px) |> Image.write!(dest)
+  defp require_image_for_adaptive! do
+    unless image_available?() do
+      Mix.raise("""
+      The `image` dependency is required to generate adaptive Android icons.
+      Add `{:image, "~> 0.54"}` to your deps and run `mix deps.get`.
+      """)
+    end
+  end
+
+  defp raise_unreadable!(path, reason) do
+    Mix.raise("Could not read the monochrome image #{path}: #{inspect(reason)}")
+  end
+
+  # Reads every pixel, so a truncated file fails here too.
+  defp alpha_coverage(image) do
+    if Image.has_alpha?(image) do
+      with {:ok, alpha} <- Operation.extract_band(image, Image.bands(image) - 1),
+           {:ok, {min, _}} <- Operation.min(alpha),
+           {:ok, {max, _}} <- Operation.max(alpha) do
+        cond do
+          max == 0 -> {:ok, :empty}
+          min > 0 -> {:ok, :full}
+          true -> {:ok, :partial}
+        end
+      end
+    else
+      {:ok, :full}
+    end
+  end
+
+  defp render_adaptive_layer(source, filename) do
+    Enum.map(@adaptive_sizes, fn {bucket, px} ->
+      png = source |> Image.thumbnail!(px) |> Image.write!(:memory, suffix: ".png")
+      {Path.join(bucket, filename), png}
     end)
   end
 
-  defp write_adaptive_xml(output_dir) do
+  defp write_res_file(output_dir, {path, content}) do
+    dest = Path.join([output_dir, "android", "app", "src", "main", "res", path])
+    File.mkdir_p!(Path.dirname(dest))
+    File.write!(dest, content)
+  end
+
+  defp write_adaptive_xml(output_dir, opts) do
     dir = Path.join([output_dir, "android", "app", "src", "main", "res", "mipmap-anydpi-v26"])
     File.mkdir_p!(dir)
-    body = adaptive_icon_xml()
+    body = adaptive_icon_xml(opts)
     File.write!(Path.join(dir, "ic_launcher.xml"), body)
     File.write!(Path.join(dir, "ic_launcher_round.xml"), body)
   end
