@@ -9,6 +9,10 @@ defmodule MobDev.OtpDownloader do
   """
 
   @otp_hash "d199a49a"
+  # The OTP major the runtime at @otp_hash was built from (OTP 29.1.2). A
+  # runtime rebuilt on a new OTP major bumps this with the hash: `mix
+  # mob.doctor` derives the build machine's minimum Elixir from it.
+  @otp_major 29
   @release_tag "otp-#{@otp_hash}"
   @base_url "https://github.com/GenericJam/mob/releases/download/#{@release_tag}"
 
@@ -25,6 +29,10 @@ defmodule MobDev.OtpDownloader do
     @ios_sim_name,
     @ios_device_name
   ]
+
+  @doc "The OTP major release of the pinned device runtime."
+  @spec otp_major() :: pos_integer()
+  def otp_major, do: @otp_major
 
   @doc "Ensures the Android OTP release is cached. Returns {:ok, path} or {:error, reason}."
   @spec ensure_android(String.t()) :: {:ok, String.t()} | {:error, term()}

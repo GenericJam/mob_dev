@@ -45,7 +45,7 @@ defmodule Mix.Tasks.Mob.SecurityScan.Log do
           steps:
             - uses: actions/checkout@v4
             - uses: erlef/setup-beam@v1
-              with: {elixir-version: "1.19", otp-version: "28"}
+              with: {elixir-version: "1.20", otp-version: "29"}
             - run: brew install osv-scanner semgrep flawfinder detekt swiftlint
             - run: mix deps.get
             - run: mix mob.security_scan.log

@@ -148,9 +148,17 @@ defmodule Mix.Tasks.Mob.Doctor do
     end
   end
 
-  @min_elixir "1.19.0"
-  @min_otp 26
-  @warn_otp 27
+  # The phone runs the build machine's Elixir standard library (`mix
+  # mob.install` copies `:code.lib_dir(:elixir)` into the app) on the device
+  # runtime's OTP, so the build machine's Elixir must officially support that
+  # OTP major. First Elixir supporting each OTP major the runtime has used:
+  # https://hexdocs.pm/elixir/compatibility-and-deprecations.html
+  @device_otp MobDev.OtpDownloader.otp_major()
+  @first_elixir_for_otp %{29 => "1.20.0"}
+  @min_elixir Map.fetch!(@first_elixir_for_otp, @device_otp)
+  @min_elixir_minor @min_elixir |> Version.parse!() |> then(&"#{&1.major}.#{&1.minor}")
+  # Elixir 1.20 (the floor above) itself requires OTP 27 or later.
+  @min_otp 27
 
   defp check_elixir_versions do
     [check_elixir(), check_otp(), check_hex()]
@@ -163,8 +171,10 @@ defmodule Mix.Tasks.Mob.Doctor do
           {:ok | :fail, String.t(), String.t(), String.t() | nil}
   def __elixir_check_result__(vsn) do
     if Version.compare(vsn, @min_elixir) == :lt do
-      {:fail, "Elixir", "#{vsn} — mob requires Elixir #{@min_elixir} or later",
-       elixir_upgrade_hint()}
+      {:fail, "Elixir",
+       "#{vsn} does not support OTP #{@device_otp}, the device runtime's OTP — " <>
+         "mix mob.install ships this Elixir's standard library onto the phone, " <>
+         "so mob requires Elixir #{@min_elixir} or later", elixir_upgrade_hint()}
     else
       {:ok, "Elixir", vsn, nil}
     end
@@ -178,8 +188,8 @@ defmodule Mix.Tasks.Mob.Doctor do
       n < @min_otp ->
         {:fail, "OTP", "#{otp} — OTP #{@min_otp} or later required", elixir_upgrade_hint()}
 
-      n < @warn_otp ->
-        {:warn, "OTP", "#{otp} — OTP #{@warn_otp}+ recommended (device runtime is OTP 29)",
+      n < @device_otp ->
+        {:warn, "OTP", "#{otp} — OTP #{@device_otp} recommended to match the device runtime",
          elixir_upgrade_hint()}
 
       true ->
@@ -210,9 +220,8 @@ defmodule Mix.Tasks.Mob.Doctor do
   end
 
   defp elixir_upgrade_hint do
-    "Upgrade Elixir to #{@min_elixir} or later. Common methods:\n" <>
-      "      mix local.elixir --force      # patch updates within the same minor version\n" <>
-      "      mise install elixir@latest    # mise\n" <>
+    "Install Elixir #{@min_elixir_minor} or later, on OTP #{@device_otp} to match the phone:\n" <>
+      "      mise use elixir@#{@min_elixir_minor} erlang@#{@device_otp}   # mise\n" <>
       "      asdf install elixir latest    # asdf\n" <>
       "      brew upgrade elixir           # Homebrew\n" <>
       "      https://elixir-lang.org/install.html"

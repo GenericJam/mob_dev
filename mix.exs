@@ -5,7 +5,7 @@ defmodule MobDev.MixProject do
     [
       app: :mob_dev,
       version: "0.7.47",
-      elixir: "~> 1.19",
+      elixir: "~> 1.20",
       description: "Development tooling for the Mob mobile framework",
       source_url: "https://github.com/genericjam/mob_dev",
       compilers: compilers(Mix.env()) ++ Mix.compilers(),

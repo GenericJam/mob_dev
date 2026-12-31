@@ -2,24 +2,32 @@ defmodule Mix.Tasks.Mob.DoctorTest do
   use ExUnit.Case, async: true
 
   describe "__elixir_check_result__/1 (MOB-596)" do
-    test "fails Elixir 1.18.x, matching mob_dev's ~> 1.19 requirement" do
+    test "fails Elixir 1.19.x: it does not support the device runtime's OTP 29" do
+      assert MobDev.OtpDownloader.otp_major() == 29
+
       assert {:fail, "Elixir", detail, fix} =
+               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.19.5")
+
+      assert detail =~ "1.19.5"
+      assert detail =~ "OTP 29"
+      assert detail =~ "1.20.0"
+      assert fix =~ "mise use elixir@1.20"
+      refute Version.match?("1.19.5", Mix.Project.config()[:elixir])
+    end
+
+    test "fails Elixir 1.18.x" do
+      assert {:fail, "Elixir", detail, _fix} =
                Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.18.4")
 
       assert detail =~ "1.18.4"
-      assert detail =~ "1.19.0"
-      assert fix =~ "1.19.0"
-      refute Version.match?("1.18.4", Mix.Project.config()[:elixir])
     end
 
-    test "accepts Elixir 1.19.0 and later" do
-      assert {:ok, "Elixir", "1.19.0", nil} =
-               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.19.0")
+    test "accepts Elixir 1.20.0 and later, release candidates of later minors included" do
+      for vsn <- ["1.20.0", "1.20.5", "1.21.0-rc.0"] do
+        assert {:ok, "Elixir", ^vsn, nil} = Mix.Tasks.Mob.Doctor.__elixir_check_result__(vsn)
+      end
 
-      assert {:ok, "Elixir", "1.20.0", nil} =
-               Mix.Tasks.Mob.Doctor.__elixir_check_result__("1.20.0")
-
-      assert Version.match?("1.19.0", Mix.Project.config()[:elixir])
+      assert Version.match?("1.20.0", Mix.Project.config()[:elixir])
     end
   end
 

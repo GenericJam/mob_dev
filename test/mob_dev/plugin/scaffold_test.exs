@@ -104,7 +104,7 @@ defmodule MobDev.Plugin.ScaffoldTest do
       assert m.mob_version == "~> 9.9"
     end
 
-    test "every tier's mix.exs declares mob_dev's Elixir minimum (~> 1.19)" do
+    test "every tier's mix.exs declares mob_dev's Elixir minimum" do
       expected = Mix.Project.config()[:elixir]
 
       for tier <- 0..4 do
