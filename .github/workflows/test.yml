@@ -27,18 +27,22 @@ jobs:
           # it supports (27).
           - elixir: '1.20'
             otp: '27'
+            version_type: loose
             experimental: false
             compile_flags: --warnings-as-errors
           # Matches the device runtime (OTP 29.1.2).
           - elixir: '1.20.5'
             otp: '29.1.2'
+            version_type: loose
             experimental: false
             compile_flags: --warnings-as-errors
           # Next Elixir's release candidate. Its new type warnings must not
           # stop the suite from running here, so no --warnings-as-errors.
-          # setup-beam resolves '1.21.0-rc.0' to v1.21.0-rc.0-otp-29.
+          # setup-beam takes a pre-release only as an exact version with
+          # version-type strict, which applies to the OTP version too.
           - elixir: '1.21.0-rc.0'
-            otp: '29'
+            otp: '29.1.2'
+            version_type: strict
             experimental: true
             compile_flags: ''
     steps:
@@ -58,6 +62,7 @@ jobs:
         with:
           elixir-version: ${{ matrix.elixir }}
           otp-version: ${{ matrix.otp }}
+          version-type: ${{ matrix.version_type }}
 
       - name: Cache deps + _build
         uses: actions/cache@v4
