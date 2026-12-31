@@ -45,7 +45,12 @@ defmodule MobDev.Plugin.SelfTestTest do
 
   defmodule Killed do
     @moduledoc false
-    def run(_ctx), do: Process.exit(self(), :kill)
+    # Since Elixir 1.21, Process.exit/2 delivers a signal to the calling
+    # process asynchronously: it returns, and the kill lands while we wait.
+    def run(_ctx) do
+      Process.exit(self(), :kill)
+      Process.sleep(:infinity)
+    end
   end
 
   defmodule Hangs do

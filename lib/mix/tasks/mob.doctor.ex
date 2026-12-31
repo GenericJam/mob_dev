@@ -148,39 +148,60 @@ defmodule Mix.Tasks.Mob.Doctor do
     end
   end
 
-  @min_elixir "1.19.0"
-  @min_otp 26
-  @warn_otp 27
+  # The phone runs the build machine's Elixir standard library (`mix
+  # mob.install` copies `:code.lib_dir(:elixir)` into the app) on the device
+  # runtime's OTP, so the build machine's Elixir must officially support that
+  # OTP major. First Elixir supporting each OTP major the runtime has used:
+  # https://hexdocs.pm/elixir/compatibility-and-deprecations.html
+  @first_elixir_for_otp %{29 => "1.20.0"}
+  # Elixir 1.20 (the floor above) itself requires OTP 27 or later.
+  @min_otp 27
 
   defp check_elixir_versions do
-    [check_elixir(), check_otp(), check_hex()]
+    device_otp = MobDev.OtpDownloader.otp_major()
+
+    [
+      __elixir_check_result__(System.version(), device_otp),
+      __otp_check_result__(:erlang.system_info(:otp_release) |> to_string(), device_otp),
+      check_hex()
+    ]
   end
 
-  defp check_elixir, do: __elixir_check_result__(System.version())
+  @doc false
+  # The oldest Elixir that officially supports the device runtime's OTP major.
+  @spec __min_elixir__(pos_integer()) :: String.t()
+  def __min_elixir__(device_otp), do: Map.fetch!(@first_elixir_for_otp, device_otp)
 
   @doc false
-  @spec __elixir_check_result__(String.t()) ::
+  @spec __elixir_check_result__(String.t(), pos_integer()) ::
           {:ok | :fail, String.t(), String.t(), String.t() | nil}
-  def __elixir_check_result__(vsn) do
-    if Version.compare(vsn, @min_elixir) == :lt do
-      {:fail, "Elixir", "#{vsn} — mob requires Elixir #{@min_elixir} or later",
-       elixir_upgrade_hint()}
+  def __elixir_check_result__(vsn, device_otp) do
+    min = __min_elixir__(device_otp)
+
+    if Version.compare(vsn, min) == :lt do
+      {:fail, "Elixir",
+       "#{vsn} does not support OTP #{device_otp}, the device runtime's OTP — " <>
+         "mix mob.install ships this Elixir's standard library onto the phone, " <>
+         "so mob requires Elixir #{min} or later", elixir_upgrade_hint(device_otp)}
     else
       {:ok, "Elixir", vsn, nil}
     end
   end
 
-  defp check_otp do
-    otp = :erlang.system_info(:otp_release) |> to_string()
+  @doc false
+  @spec __otp_check_result__(String.t(), pos_integer()) ::
+          {:ok | :warn | :fail, String.t(), String.t(), String.t() | nil}
+  def __otp_check_result__(otp, device_otp) do
     n = String.to_integer(otp)
 
     cond do
       n < @min_otp ->
-        {:fail, "OTP", "#{otp} — OTP #{@min_otp} or later required", elixir_upgrade_hint()}
+        {:fail, "OTP", "#{otp} — OTP #{@min_otp} or later required",
+         elixir_upgrade_hint(device_otp)}
 
-      n < @warn_otp ->
-        {:warn, "OTP", "#{otp} — OTP #{@warn_otp}+ recommended (device runtime is OTP 29)",
-         elixir_upgrade_hint()}
+      n < device_otp ->
+        {:warn, "OTP", "#{otp} — OTP #{device_otp} recommended to match the device runtime",
+         elixir_upgrade_hint(device_otp)}
 
       true ->
         erts = :erlang.system_info(:version) |> to_string()
@@ -209,10 +230,11 @@ defmodule Mix.Tasks.Mob.Doctor do
     end
   end
 
-  defp elixir_upgrade_hint do
-    "Upgrade Elixir to #{@min_elixir} or later. Common methods:\n" <>
-      "      mix local.elixir --force      # patch updates within the same minor version\n" <>
-      "      mise install elixir@latest    # mise\n" <>
+  defp elixir_upgrade_hint(device_otp) do
+    %Version{major: major, minor: minor} = Version.parse!(__min_elixir__(device_otp))
+
+    "Install Elixir #{major}.#{minor} or later, on OTP #{device_otp} to match the phone:\n" <>
+      "      mise use elixir@#{major}.#{minor} erlang@#{device_otp}   # mise\n" <>
       "      asdf install elixir latest    # asdf\n" <>
       "      brew upgrade elixir           # Homebrew\n" <>
       "      https://elixir-lang.org/install.html"

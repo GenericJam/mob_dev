@@ -26,6 +26,17 @@ defmodule MobDev.OtpDownloader do
     @ios_device_name
   ]
 
+  @doc """
+  The OTP major release of the pinned device runtime: the `:otp_release` of
+  its entry in `priv/security/bundled_versions.exs`. `mix mob.doctor` derives
+  the build machine's minimum Elixir from it.
+  """
+  @spec otp_major() :: pos_integer()
+  def otp_major do
+    {:ok, bundle} = MobDev.SecurityScan.BundledVersions.for_hash(@otp_hash)
+    String.to_integer(bundle.otp_release)
+  end
+
   @doc "Ensures the Android OTP release is cached. Returns {:ok, path} or {:error, reason}."
   @spec ensure_android(String.t()) :: {:ok, String.t()} | {:error, term()}
   def ensure_android(abi \\ "arm64-v8a") do

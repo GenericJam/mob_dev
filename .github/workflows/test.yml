@@ -12,16 +12,39 @@ concurrency:
 
 jobs:
   test:
-    name: Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    name: Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}${{ matrix.experimental && ' (pre-release, non-blocking)' || '' }}
     runs-on: ubuntu-latest
+    # The pre-release cell is a look-ahead: its failures (warnings included)
+    # are reported but never fail the workflow.
+    continue-on-error: ${{ matrix.experimental }}
     env:
       MIX_ENV: test
     strategy:
       fail-fast: false
       matrix:
         include:
-          - elixir: '1.19'
-            otp: '28'
+          # Oldest supported: mob_dev's floor (Elixir 1.20) on the oldest OTP
+          # it supports (27).
+          - elixir: '1.20'
+            otp: '27'
+            version_type: loose
+            experimental: false
+            compile_flags: --warnings-as-errors
+          # Matches the device runtime (OTP 29.1.2).
+          - elixir: '1.20.5'
+            otp: '29.1.2'
+            version_type: loose
+            experimental: false
+            compile_flags: --warnings-as-errors
+          # Next Elixir's release candidate. Its new type warnings must not
+          # stop the suite from running here, so no --warnings-as-errors.
+          # setup-beam takes a pre-release only as an exact version with
+          # version-type strict, which applies to the OTP version too.
+          - elixir: '1.21.0-rc.0'
+            otp: '29.1.2'
+            version_type: strict
+            experimental: true
+            compile_flags: ''
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +62,7 @@ jobs:
         with:
           elixir-version: ${{ matrix.elixir }}
           otp-version: ${{ matrix.otp }}
+          version-type: ${{ matrix.version_type }}
 
       - name: Cache deps + _build
         uses: actions/cache@v4
@@ -51,7 +75,7 @@ jobs:
 
       - run: mix deps.get
       - run: mix deps.compile
-      - run: mix compile --warnings-as-errors
+      - run: mix compile ${{ matrix.compile_flags }}
 
       # Some HotPush tests inspect `_build/dev/lib/*/ebin/*.beam` to verify
       # which runtime BEAMs the `mix mob.push` helper would ship to a device.
@@ -115,7 +139,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # erlef/setup-beam has no macOS support; Homebrew's bottles are recent
-      # enough for mob_dev's `elixir: "~> 1.19"`.
+      # enough for mob_dev's `elixir: "~> 1.20"`.
       - name: Install Elixir
         run: |
           brew install elixir
@@ -196,8 +220,8 @@ jobs:
 
       - uses: erlef/setup-beam@v1
         with:
-          elixir-version: '1.19'
-          otp-version: '28'
+          elixir-version: '1.20.5'
+          otp-version: '29.1.2'
 
       - name: Cache deps + _build (reuse test job's key)
         uses: actions/cache@v4
@@ -205,8 +229,8 @@ jobs:
           path: |
             deps
             _build
-          key: mix-${{ runner.os }}-1.19-28-${{ hashFiles('**/mix.lock') }}
-          restore-keys: mix-${{ runner.os }}-1.19-28-
+          key: mix-${{ runner.os }}-1.20.5-29.1.2-${{ hashFiles('**/mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-1.20.5-29.1.2-
 
       - run: mix deps.get
       - run: mix deps.compile

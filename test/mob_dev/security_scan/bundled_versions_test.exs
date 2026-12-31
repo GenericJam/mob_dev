@@ -6,8 +6,8 @@ defmodule MobDev.SecurityScan.BundledVersionsTest do
   describe "load/0 (real manifest)" do
     test "loads without raising" do
       assert %{active_hash: hash, bundles: bundles} = BundledVersions.load()
-      assert is_binary(hash) and byte_size(hash) > 0
-      assert is_map(bundles) and map_size(bundles) > 0
+      assert byte_size(hash) > 0
+      assert map_size(bundles) > 0
       assert Map.has_key?(bundles, hash)
     end
 

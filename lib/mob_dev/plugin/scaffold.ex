@@ -452,8 +452,8 @@ defmodule MobDev.Plugin.Scaffold do
             if: env.HEX_API_KEY != ''
             uses: erlef/setup-beam@v1
             with:
-              elixir-version: '1.19'
-              otp-version: '28'
+              elixir-version: '1.20'
+              otp-version: '29'
 
           - name: Check if version is already on Hex
             if: env.HEX_API_KEY != ''
@@ -539,7 +539,7 @@ defmodule MobDev.Plugin.Scaffold do
         [
           app: :#{name},
           version: "0.1.0",
-          elixir: "~> 1.19",
+          elixir: "~> 1.20",
           deps: deps()
         ]
       end
@@ -574,7 +574,7 @@ defmodule MobDev.Plugin.Scaffold do
         [
           app: :#{name},
           version: "0.1.0",
-          elixir: "~> 1.19",
+          elixir: "~> 1.20",
           description: "A Mob plugin.",
           source_url: @source_url,
           package: package(),

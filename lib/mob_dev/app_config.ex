@@ -41,8 +41,8 @@ defmodule MobDev.AppConfig do
   `config/0`, so values `Macro.escape/1` can't turn into literals (tuples of
   references to modules, large nested maps, ...) survive. Values that can't
   mean anything on another VM (local funs such as `fn` literals in a config
-  file, pids, ports, references, which includes compiled regexes) are dropped
-  per key with a warning; external funs (`&Mod.fun/1`) are kept.
+  file, pids, ports, references, compiled regexes) are dropped per key with a
+  warning; external funs (`&Mod.fun/1`) are kept.
 
   ## Where it goes
 
@@ -227,8 +227,12 @@ defmodule MobDev.AppConfig do
   defp non_portable(term) when is_pid(term), do: "it contains a pid"
   defp non_portable(term) when is_port(term), do: "it contains a port"
 
-  defp non_portable(term) when is_reference(term),
-    do: "it contains a reference (a compiled regex is one; store the source string)"
+  defp non_portable(term) when is_reference(term), do: "it contains a reference"
+
+  # From OTP 28 a compiled regex holds a reference; on OTP 27 it holds a
+  # pattern compiled for that OTP's PCRE, which the device's OTP 29 can't use
+  # (Elixir recompiles the source on every match). Dropped on every OTP.
+  defp non_portable(%Regex{}), do: "it contains a compiled regex (store the source string)"
 
   defp non_portable(term) when is_tuple(term), do: term |> Tuple.to_list() |> first_non_portable()
 
