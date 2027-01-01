@@ -78,7 +78,7 @@ otp_ios_device_dir() {
     local pattern="$HOME/.mob/cache/otp-ios-device-*"
     local first
     first=$(ls -d $pattern 2>/dev/null | head -1)
-    [ -n "$first" ] || fail "no iOS-device OTP cache at ~/.mob/cache/otp-ios-device-*. Run `mix mob.install` from a Mob project first."
+    [ -n "$first" ] || fail "no iOS-device OTP cache at ~/.mob/cache/otp-ios-device-*. Run $(mix mob.install) from a Mob project first."
     echo "$first"
 }
 
@@ -86,7 +86,7 @@ otp_ios_sim_dir() {
     local pattern="$HOME/.mob/cache/otp-ios-sim-*"
     local first
     first=$(ls -d $pattern 2>/dev/null | head -1)
-    [ -n "$first" ] || fail "no iOS-sim OTP cache at ~/.mob/cache/otp-ios-sim-*. Run `mix mob.install` from a Mob project first."
+    [ -n "$first" ] || fail "no iOS-sim OTP cache at ~/.mob/cache/otp-ios-sim-*. Run $(mix mob.install) from a Mob project first."
     echo "$first"
 }
 
